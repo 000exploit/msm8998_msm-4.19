@@ -356,6 +356,10 @@ static struct msm_soc_info cpu_of_id[] = {
 	/* BENGALP-IOT ID */
 	[470] = {MSM_CPU_BENGALP_IOT, "BENGALP-IOT"},
 
+	/* Cobalt IDs */
+	[292] = {MSM_CPU_8998, "MSM8998"},
+	[319] = {MSM_CPU_8998, "APQ8098"},
+
 	/* MSM8937 ID */
 	[294] = {MSM_CPU_8937, "MSM8937"},
 	[295] = {MSM_CPU_8937, "APQ8937"},
@@ -1225,13 +1229,17 @@ static void * __init setup_dummy_socinfo(void)
 		strlcpy(dummy_socinfo.build_id, "msm8916 - ",
 			sizeof(dummy_socinfo.build_id));
 	} else if (early_machine_is_msm8996()) {
-		dummy_socinfo.id = 246;
-		strlcpy(dummy_socinfo.build_id, "msm8996 - ",
+		dummy_socinfo.id = 286;
+		strlcpy(dummy_socinfo.build_id, "msm8998 - ",
 			sizeof(dummy_socinfo.build_id));
 	} else if (early_machine_is_msm8996_auto()) {
 		dummy_socinfo.id = 310;
 		strlcpy(dummy_socinfo.build_id, "msm8996-auto - ",
 		sizeof(dummy_socinfo.build_id));
+	} else if (early_machine_is_msm8998()) {
+		dummy_socinfo.id = 292;
+		strlcpy(dummy_socinfo.build_id, "msm8998 - ",
+			sizeof(dummy_socinfo.build_id));
 	} else if (early_machine_is_sdm660()) {
 		dummy_socinfo.id = 317;
 		strlcpy(dummy_socinfo.build_id, "sdm660 - ",
@@ -1335,6 +1343,10 @@ static void * __init setup_dummy_socinfo(void)
 	} else if (early_machine_is_sdm450()) {
 		dummy_socinfo.id = 338;
 		strlcpy(dummy_socinfo.build_id, "sdm450 - ",
+			sizeof(dummy_socinfo.build_id));
+	} else if (early_machine_is_apq8098()) {
+		dummy_socinfo.id = 319;
+		strlcpy(dummy_socinfo.build_id, "apq8098 - ",
 			sizeof(dummy_socinfo.build_id));
 	} else
 		strlcat(dummy_socinfo.build_id, "Dummy socinfo",
