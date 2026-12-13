@@ -1,0 +1,6 @@
+[submodule "techpack/display"]
+	path = techpack/display
+	url = git@github.com:000exploit/msm8998_techpack_display.git
+[submodule "techpack/audio"]
+	path = techpack/audio
+	url = git@github.com:000exploit/msm8998_techpack_audio.git
