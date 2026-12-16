@@ -3,6 +3,7 @@
  */
 #include <linux/mutex.h>
 #include <linux/io.h>
+#include <linux/sched/clock.h>
 #include <media/v4l2-subdev.h>
 #include <linux/ratelimit.h>
 

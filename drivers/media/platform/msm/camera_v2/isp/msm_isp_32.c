@@ -239,7 +239,7 @@ static const struct file_operations bw_history_ops = {
 };
 
 static const struct file_operations ub_info_ops = {
-	.open = simple_open
+	.open = simple_open,
 	.read = ub_info_read,
 	.write = ub_info_write,
 };
