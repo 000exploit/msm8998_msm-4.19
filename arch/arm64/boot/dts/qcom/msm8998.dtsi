@@ -3,6 +3,7 @@
 
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/clock/qcom,gcc-msm8998.h>
+#include <dt-bindings/clock/qcom,rpmcc.h>
 //#include <dt-bindings/clock/qcom,gpucc-msm8998.h>
 //#include <dt-bindings/clock/qcom,mmcc-msm8998.h>
 #include <dt-bindings/firmware/qcom,scm.h>
@@ -29,6 +30,13 @@
 			#clock-cells = <0>;
 			clock-frequency = <19200000>;
 			clock-output-names = "xo";
+		};
+		// TODO: duplicated due to rpmcc and gcc differences
+		xo_board: xo_board {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <19200000>;
+			clock-output-names = "xo_board";
 		};
 		sleep_clk: sleep-clk {
 			compatible = "fixed-clock";
@@ -168,12 +176,26 @@
 	psci {
 		compatible = "arm,psci-1.0";
 		method = "smc";
-	}; // psci
+	};
 
-	rpm: remoteproc {
-		compatible = "qcom,rpm-msm8998";
-		// TODO: rpmcc
-	}; // remoteproc
+	rpm-glink {
+		compatible = "qcom,glink-rpm";
+		interrupts = <GIC_SPI 168 IRQ_TYPE_EDGE_RISING>;
+		qcom,rpm-msg-ram = <&rpm_msg_ram>;
+		mboxes = <&apcs_glb 0>;
+	}; // rpm-glink
+
+	rpm_bus: qcom,rpm-smd {
+		compatible = "qcom,rpm-smd";
+		rpm-channel-name = "rpm_requests";
+		rpm-channel-type = <15>; /* SMD_APPS_RPM */
+		interrupts = <GIC_SPI 168 IRQ_TYPE_EDGE_RISING>;
+	}; // rpm_bus
+
+	clock_rpmcc: qcom,rpmcc {
+		compatible = "qcom,rpmcc-msm8998", "qcom,rpmcc";
+		#clock-cells = <1>;
+	}; // clock_rpmcc
 
 	timer {
 		compatible = "arm,armv8-timer";
@@ -184,7 +206,6 @@
 			     <1 0 0xf08>;
 		clock-frequency = <19200000>;
 	}; // timer
-
 
 	reserved-memory {
 		#address-cells = <2>;
@@ -270,9 +291,14 @@
 			no-map;
 		};
 
-		ramoops_mem: ramoops_mem@ac000000 {
+		ramoops_mem: ramoops@ac000000 {
+			compatible = "ramoops";
 			reg = <0 0xac000000 0 0x00200000>;
-			label = "ramoops_mem";
+			record-size = <0x10000>;
+			console-size = <0x60000>;
+			ftrace-size = <0x10000>;
+			pmsg-size = <0x20000>;
+			no-map;
 		};
 		param_mem: param_mem@ac200000 {
 			reg = <0 0xac200000 0 0x00100000>;
@@ -293,7 +319,7 @@
 			reusable;
 			alignment = <0 0x400000>;
 			size = <0 0x800000>;
-		}; // adsp_region
+		}; // adsp_mem
 
 		qseecom_mem: qseecom_region {
 			compatible = "shared-dma-pool";
@@ -301,7 +327,7 @@
 			reusable;
 			alignment = <0 0x400000>;
 			size = <0 0x1400000>;
-		}; // qseecom_region
+		}; // qseecom_mem
 
 		mdata_mem: mpss-metadata {
 			alloc-ranges = <0x0 0xa0000000 0x0 0x20000000>;
@@ -345,7 +371,7 @@
 			#redistributor-regions = <1>;
 			redistributor-stride = <0x0 0x20000>;
 			interrupts = <1 9 4>;
-		}; // interrupt-controller
+		}; // intc
 
 		restart@10ac000 {
 			compatible = "qcom,pshold";
@@ -364,6 +390,13 @@
 			clocks = <&xo>;
 		}; // clock_gcc
 
+		// TODO: port mmcc and describe pll
+		clock_mmss: mmcc-stub {
+			compatible = "fixed-clock";
+			#clock-cells = <1>;
+			clock-frequency = <19200000>;
+		}; // clock_mmss
+
 		tcsr_mutex_block: syscon@1f40000 {
 			compatible = "syscon";
 			reg = <0x01f40000 0x20000>;
@@ -373,7 +406,7 @@
 			compatible = "qcom,tcsr-mutex";
 			syscon = <&tcsr_mutex_block 0 0x1000>;
 			#hwlock-cells = <1>;
-		};
+		}; // tcsr_mutex
 
 		tcsr_regs_1: syscon@1f60000 {
 			compatible = "qcom,msm8998-tcsr", "syscon";
@@ -413,7 +446,7 @@
 					drive-strength = <10>;
 					bias-pull-up;
 				};
-			}; // sdc2-on-state
+			}; // sdc2_on
 
 			sdc2_off: sdc2-off-state {
 				clk-pins {
@@ -433,14 +466,20 @@
 					drive-strength = <2>;
 					bias-pull-up;
 				};
-			}; // sdc2-off-state
+			}; // sdc2_off
 		}; // tlmm
 
-		ramoops {
-			compatible = "ramoops";
-			status = "ok";
-			memory-region = <&ramoops_mem>;
-		}; // ramoops
+		rpm_msg_ram: sram@778000 {
+			compatible = "qcom,rpm-msg-ram";
+			reg = <0x00778000 0x7000>;
+		};
+
+		apcs_glb: mailbox@17911000 {
+			compatible = "qcom,msm8998-apcs-hmss-global";
+			reg = <0x17911000 0x1000>;
+			#mbox-cells = <1>;
+		};
+
 	}; // soc
 
 	firmware {
@@ -462,5 +501,6 @@
 
 	// TODO: OPP table
 	// TODO: fastrpc
-	// TODO: glink
 };
+
+#include "msm8998-bus.dtsi"

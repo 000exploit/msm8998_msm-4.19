@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Common device tree for OnePlus 5/5T (msm8998)
+ */
+
+#include "msm8998.dtsi"
+
+/ {
+	qcom,msm-id = <292 0x20001>;
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer0: framebuffer@9d600000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0x9d600000 0 0x2400000>;
+			width = <1080>;
+			height = <1920>;
+			stride = <4320>;
+			format = "a8r8g8b8";
+			status = "okay";
+		};
+	};
+};

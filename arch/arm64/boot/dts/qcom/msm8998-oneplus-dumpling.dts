@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Device tree for OnePlus 5T (dumpling)
+ */
+
+/dts-v1/;
+
+#include "msm8998-oneplus-common.dtsi"
+
+/ {
+	model = "OnePlus 5T";
+	compatible = "oneplus,dumpling", "qcom,msm8998";
+	qcom,board-id = <8 0 17801 43>;
+};
+
+&framebuffer0 {
+	height = <2160>;
+};

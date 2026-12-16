@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Device tree for OnePlus 5 (cheeseburger)
+ */
+
+/dts-v1/;
+
+#include "msm8998-oneplus-common.dtsi"
+
+/ {
+	model = "OnePlus 5";
+	compatible = "oneplus,cheeseburger", "qcom,msm8998";
+	qcom,board-id = <8 0 16859 23>;
+};
