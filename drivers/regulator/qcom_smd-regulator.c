@@ -12,25 +12,34 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/driver.h>
 #include <linux/soc/qcom/smd-rpm.h>
 
-struct qcom_rpm_reg {
-	struct device *dev;
+enum rpm_reg_param {
+	RPM_PARAM_ENABLE,
+	RPM_PARAM_VOLTAGE,
+	RPM_PARAM_CURRENT,
+	RPM_PARAM_PIN_CTRL_ENABLE,
+	RPM_PARAM_PIN_CTRL_MODE,
+	RPM_PARAM_MODE_BOB,
+	RPM_PARAM_PIN_CTRL_VOLTAGE1,
+	RPM_PARAM_MAX,
+};
 
-	struct qcom_smd_rpm *rpm;
-
-	u32 type;
-	u32 id;
-
-	struct regulator_desc desc;
-
-	int is_enabled;
-	int uV;
+static const u32 rpm_param_keys[RPM_PARAM_MAX] = {
+	[RPM_PARAM_ENABLE]		= 0x6e657773, /* "swen" */
+	[RPM_PARAM_VOLTAGE]		= 0x00007675, /* "uv" */
+	[RPM_PARAM_CURRENT]		= 0x0000616d, /* "ma" */
+	[RPM_PARAM_PIN_CTRL_ENABLE]	= 0x6e656370, /* "pcen" */
+	[RPM_PARAM_PIN_CTRL_MODE]	= 0x646d6370, /* "pcmd" */
+	[RPM_PARAM_MODE_BOB]		= 0x6d626f62, /* "bobm" */
+	[RPM_PARAM_PIN_CTRL_VOLTAGE1]	= 0x31766370, /* "pcv1" */
 };
 
 struct rpm_regulator_req {
@@ -39,32 +48,155 @@ struct rpm_regulator_req {
 	__le32 value;
 };
 
-#define RPM_KEY_SWEN	0x6e657773 /* "swen" */
-#define RPM_KEY_UV	0x00007675 /* "uv" */
-#define RPM_KEY_MA	0x0000616d /* "ma" */
+struct qcom_rpm_resource {
+	struct list_head node;
+	struct list_head clients;
+	struct mutex lock;
 
-static int rpm_reg_write_active(struct qcom_rpm_reg *vreg,
-				struct rpm_regulator_req *req,
-				size_t size)
+	struct qcom_smd_rpm *rpm;
+	u32 type;
+	u32 id;
+
+	u32 sent[RPM_PARAM_MAX];
+	u32 valid;
+};
+
+struct qcom_rpm_reg {
+	struct qcom_rpm_resource *res;
+	struct list_head node;
+
+	struct regulator_desc desc;
+
+	int is_enabled;
+	int uV;
+
+	enum rpm_reg_param voltage_index;
+	u32 params[RPM_PARAM_MAX];
+	u32 modified;
+	bool use_pin_ctrl_enable;
+	u32 pin_ctrl_mask[2];
+};
+
+static struct qcom_rpm_resource *
+rpm_reg_get_resource(struct device *dev, struct list_head *resources,
+		     struct qcom_smd_rpm *rpm, u32 type, u32 id)
 {
-	return qcom_rpm_smd_write(vreg->rpm,
-				  QCOM_SMD_RPM_ACTIVE_STATE,
-				  vreg->type,
-				  vreg->id,
-				  req, size);
+	struct qcom_rpm_resource *res;
+
+	list_for_each_entry(res, resources, node) {
+		if (res->rpm == rpm && res->type == type && res->id == id)
+			return res;
+	}
+
+	res = devm_kzalloc(dev, sizeof(*res), GFP_KERNEL);
+	if (!res)
+		return NULL;
+
+	res->rpm = rpm;
+	res->type = type;
+	res->id = id;
+	INIT_LIST_HEAD(&res->clients);
+	mutex_init(&res->lock);
+	list_add(&res->node, resources);
+
+	return res;
+}
+
+/* Aggregate clients sharing one RPM resource.  Called with res->lock held. */
+static int rpm_reg_commit(struct qcom_rpm_reg *vreg)
+{
+	struct qcom_rpm_resource *res = vreg->res;
+	struct rpm_regulator_req reqs[RPM_PARAM_MAX];
+	struct qcom_rpm_reg *client;
+	u32 agg[RPM_PARAM_MAX] = {};
+	u32 modified = 0;
+	int i, n = 0, ret;
+
+	list_for_each_entry(client, &res->clients, node) {
+		modified |= client->modified;
+		for (i = 0; i < RPM_PARAM_MAX; i++) {
+			u32 val = client->params[i];
+
+			switch (i) {
+			case RPM_PARAM_ENABLE:
+			case RPM_PARAM_PIN_CTRL_ENABLE:
+			case RPM_PARAM_PIN_CTRL_MODE:
+				agg[i] |= val;
+				break;
+			case RPM_PARAM_CURRENT:
+				agg[i] += val;
+				break;
+			default:
+				if (val > agg[i])
+					agg[i] = val;
+				break;
+			}
+		}
+	}
+
+	if (!modified)
+		return 0;
+
+	for (i = 0; i < RPM_PARAM_MAX; i++) {
+		if (!(modified & BIT(i)))
+			continue;
+		if ((res->valid & BIT(i)) && res->sent[i] == agg[i])
+			continue;
+
+		reqs[n].key = cpu_to_le32(rpm_param_keys[i]);
+		reqs[n].nbytes = cpu_to_le32(sizeof(u32));
+		reqs[n].value = cpu_to_le32(agg[i]);
+		n++;
+	}
+
+	ret = n ? qcom_rpm_smd_write(res->rpm, QCOM_SMD_RPM_ACTIVE_STATE,
+				     res->type, res->id, reqs,
+				     n * sizeof(reqs[0])) : 0;
+	if (ret)
+		return ret;
+
+	for (i = 0; i < RPM_PARAM_MAX; i++) {
+		if (modified & BIT(i))
+			res->sent[i] = agg[i];
+	}
+	res->valid |= modified;
+	list_for_each_entry(client, &res->clients, node)
+		client->modified = 0;
+
+	return 0;
+}
+
+static int rpm_reg_set_param(struct qcom_rpm_reg *vreg,
+			     enum rpm_reg_param idx, u32 val)
+{
+	struct qcom_rpm_resource *res = vreg->res;
+	u32 prev = vreg->params[idx];
+	u32 prev_modified = vreg->modified;
+	int ret;
+
+	mutex_lock(&res->lock);
+	vreg->params[idx] = val;
+	vreg->modified |= BIT(idx);
+	ret = rpm_reg_commit(vreg);
+	if (ret) {
+		vreg->params[idx] = prev;
+		vreg->modified = prev_modified;
+	}
+	mutex_unlock(&res->lock);
+
+	return ret;
 }
 
 static int rpm_reg_enable(struct regulator_dev *rdev)
 {
 	struct qcom_rpm_reg *vreg = rdev_get_drvdata(rdev);
-	struct rpm_regulator_req req;
 	int ret;
 
-	req.key = cpu_to_le32(RPM_KEY_SWEN);
-	req.nbytes = cpu_to_le32(sizeof(u32));
-	req.value = cpu_to_le32(1);
-
-	ret = rpm_reg_write_active(vreg, &req, sizeof(req));
+	ret = rpm_reg_set_param(vreg,
+			vreg->use_pin_ctrl_enable ?
+				RPM_PARAM_PIN_CTRL_ENABLE : RPM_PARAM_ENABLE,
+			vreg->use_pin_ctrl_enable ?
+				vreg->pin_ctrl_mask[1] : 1);
 	if (!ret)
 		vreg->is_enabled = 1;
 
@@ -81,14 +213,13 @@ static int rpm_reg_is_enabled(struct regulator_dev *rdev)
 static int rpm_reg_disable(struct regulator_dev *rdev)
 {
 	struct qcom_rpm_reg *vreg = rdev_get_drvdata(rdev);
-	struct rpm_regulator_req req;
 	int ret;
 
-	req.key = cpu_to_le32(RPM_KEY_SWEN);
-	req.nbytes = cpu_to_le32(sizeof(u32));
-	req.value = 0;
-
-	ret = rpm_reg_write_active(vreg, &req, sizeof(req));
+	ret = rpm_reg_set_param(vreg,
+			vreg->use_pin_ctrl_enable ?
+				RPM_PARAM_PIN_CTRL_ENABLE : RPM_PARAM_ENABLE,
+			vreg->use_pin_ctrl_enable ?
+				vreg->pin_ctrl_mask[0] : 0);
 	if (!ret)
 		vreg->is_enabled = 0;
 
@@ -108,14 +239,9 @@ static int rpm_reg_set_voltage(struct regulator_dev *rdev,
 			       unsigned *selector)
 {
 	struct qcom_rpm_reg *vreg = rdev_get_drvdata(rdev);
-	struct rpm_regulator_req req;
-	int ret = 0;
+	int ret;
 
-	req.key = cpu_to_le32(RPM_KEY_UV);
-	req.nbytes = cpu_to_le32(sizeof(u32));
-	req.value = cpu_to_le32(min_uV);
-
-	ret = rpm_reg_write_active(vreg, &req, sizeof(req));
+	ret = rpm_reg_set_param(vreg, vreg->voltage_index, min_uV);
 	if (!ret)
 		vreg->uV = min_uV;
 
@@ -125,13 +251,8 @@ static int rpm_reg_set_voltage(struct regulator_dev *rdev,
 static int rpm_reg_set_load(struct regulator_dev *rdev, int load_uA)
 {
 	struct qcom_rpm_reg *vreg = rdev_get_drvdata(rdev);
-	struct rpm_regulator_req req;
 
-	req.key = cpu_to_le32(RPM_KEY_MA);
-	req.nbytes = cpu_to_le32(sizeof(u32));
-	req.value = cpu_to_le32(load_uA / 1000);
-
-	return rpm_reg_write_active(vreg, &req, sizeof(req));
+	return rpm_reg_set_param(vreg, RPM_PARAM_CURRENT, load_uA / 1000);
 }
 
 static const struct regulator_ops rpm_smps_ldo_ops = {
@@ -630,6 +751,8 @@ static const struct rpm_regulator_data rpm_pm8998_regulators[] = {
 	{ "l5", QCOM_SMD_RPM_LDOA, 5, &pm8998_nldo, "vdd_l4_l5" },
 	{ "l6", QCOM_SMD_RPM_LDOA, 6, &pm8998_pldo, "vdd_l6" },
 	{ "l7", QCOM_SMD_RPM_LDOA, 7, &pm8998_pldo_lv, "vdd_l7_l12_l14_l15" },
+	{ "l7-pin-ctrl", QCOM_SMD_RPM_LDOA, 7, &pm8998_pldo_lv,
+	  "vdd_l7_l12_l14_l15" },
 	{ "l8", QCOM_SMD_RPM_LDOA, 8, &pm8998_nldo, "vdd_l2_l8_l17" },
 	{ "l9", QCOM_SMD_RPM_LDOA, 9, &pm8998_pldo, "vdd_l9" },
 	{ "l10", QCOM_SMD_RPM_LDOA, 10, &pm8998_pldo, "vdd_l10_l23_l25" },
@@ -640,6 +763,8 @@ static const struct rpm_regulator_data rpm_pm8998_regulators[] = {
 	{ "l15", QCOM_SMD_RPM_LDOA, 15, &pm8998_pldo_lv, "vdd_l7_l12_l14_l15" },
 	{ "l16", QCOM_SMD_RPM_LDOA, 16, &pm8998_pldo, "vdd_l16_l28" },
 	{ "l17", QCOM_SMD_RPM_LDOA, 17, &pm8998_nldo, "vdd_l2_l8_l17" },
+	{ "l17-pin-ctrl", QCOM_SMD_RPM_LDOA, 17, &pm8998_nldo,
+	  "vdd_l2_l8_l17" },
 	{ "l18", QCOM_SMD_RPM_LDOA, 18, &pm8998_pldo, "vdd_l18_l22" },
 	{ "l19", QCOM_SMD_RPM_LDOA, 19, &pm8998_pldo, "vdd_l13_l19_l21" },
 	{ "l20", QCOM_SMD_RPM_LDOA, 20, &pm8998_pldo, "vdd_l20_l24" },
@@ -648,6 +773,8 @@ static const struct rpm_regulator_data rpm_pm8998_regulators[] = {
 	{ "l23", QCOM_SMD_RPM_LDOA, 23, &pm8998_pldo, "vdd_l10_l23_l25" },
 	{ "l24", QCOM_SMD_RPM_LDOA, 24, &pm8998_pldo, "vdd_l20_l24" },
 	{ "l25", QCOM_SMD_RPM_LDOA, 25, &pm8998_pldo, "vdd_l10_l23_l25" },
+	{ "l25-pin-ctrl", QCOM_SMD_RPM_LDOA, 25, &pm8998_pldo,
+	  "vdd_l10_l23_l25" },
 	{ "l26", QCOM_SMD_RPM_LDOA, 26, &pm8998_nldo, "vdd_l26" },
 	{ "l27", QCOM_SMD_RPM_LDOA, 27, &pm8998_nldo, "vdd_l1_l27" },
 	{ "l28", QCOM_SMD_RPM_LDOA, 28, &pm8998_pldo, "vdd_l16_l28" },
@@ -658,6 +785,7 @@ static const struct rpm_regulator_data rpm_pm8998_regulators[] = {
 
 static const struct rpm_regulator_data rpm_pmi8998_regulators[] = {
 	{ "bob", QCOM_SMD_RPM_BOBB, 1, &pmi8998_bob, "vdd_bob" },
+	{ "bob-pin1", QCOM_SMD_RPM_BOBB, 1, &pmi8998_bob, "vdd_bob" },
 	{}
 };
 
@@ -673,10 +801,42 @@ static const struct of_device_id rpm_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, rpm_of_match);
 
+static int rpm_reg_parse_dt(struct qcom_rpm_reg *vreg,
+			    struct device_node *node)
+{
+	u32 val;
+	int ret;
+
+	ret = of_property_read_u32_array(node, "qcom,enable-with-pin-ctrl",
+			vreg->pin_ctrl_mask, 2);
+	if (!ret) {
+		if (vreg->pin_ctrl_mask[0] > 0xf ||
+		    vreg->pin_ctrl_mask[1] > 0xf)
+			return -EINVAL;
+		vreg->use_pin_ctrl_enable = true;
+	}
+
+	if (of_property_read_bool(node, "qcom,use-pin-ctrl-voltage1"))
+		vreg->voltage_index = RPM_PARAM_PIN_CTRL_VOLTAGE1;
+
+	if (!of_property_read_u32(node, "qcom,init-pin-ctrl-mode", &val)) {
+		vreg->params[RPM_PARAM_PIN_CTRL_MODE] = val;
+		vreg->modified |= BIT(RPM_PARAM_PIN_CTRL_MODE);
+	}
+
+	if (!of_property_read_u32(node, "qcom,init-bob-mode", &val)) {
+		vreg->params[RPM_PARAM_MODE_BOB] = val;
+		vreg->modified |= BIT(RPM_PARAM_MODE_BOB);
+	}
+
+	return 0;
+}
+
 static int rpm_reg_probe(struct platform_device *pdev)
 {
 	const struct rpm_regulator_data *reg;
 	const struct of_device_id *match;
+	struct list_head *resources;
 	struct regulator_config config = { };
 	struct regulator_dev *rdev;
 	struct qcom_rpm_reg *vreg;
@@ -694,15 +854,47 @@ static int rpm_reg_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	for (reg = match->data; reg->name; reg++) {
-		vreg = devm_kzalloc(&pdev->dev, sizeof(*vreg), GFP_KERNEL);
-		if (!vreg)
-			return -ENOMEM;
+	resources = devm_kzalloc(&pdev->dev, sizeof(*resources), GFP_KERNEL);
+	if (!resources)
+		return -ENOMEM;
+	INIT_LIST_HEAD(resources);
 
-		vreg->dev = &pdev->dev;
-		vreg->type = reg->type;
-		vreg->id = reg->id;
-		vreg->rpm = rpm;
+	for (reg = match->data; reg->name; reg++) {
+		struct qcom_rpm_resource *res;
+		struct device_node *child;
+		int ret;
+
+		child = of_get_child_by_name(pdev->dev.of_node, reg->name);
+
+		vreg = devm_kzalloc(&pdev->dev, sizeof(*vreg), GFP_KERNEL);
+		if (!vreg) {
+			if (child)
+				of_node_put(child);
+			return -ENOMEM;
+		}
+
+		vreg->voltage_index = RPM_PARAM_VOLTAGE;
+
+		res = rpm_reg_get_resource(&pdev->dev, resources, rpm,
+					   reg->type, reg->id);
+		if (!res) {
+			if (child)
+				of_node_put(child);
+			return -ENOMEM;
+		}
+		vreg->res = res;
+		INIT_LIST_HEAD(&vreg->node);
+		list_add_tail(&vreg->node, &res->clients);
+
+		if (child) {
+			ret = rpm_reg_parse_dt(vreg, child);
+			of_node_put(child);
+			if (ret) {
+				dev_err(&pdev->dev,
+					"invalid DT data for %s\n", reg->name);
+				return ret;
+			}
+		}
 
 		memcpy(&vreg->desc, reg->desc, sizeof(vreg->desc));
 
