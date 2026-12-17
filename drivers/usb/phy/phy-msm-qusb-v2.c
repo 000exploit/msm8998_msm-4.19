@@ -127,6 +127,8 @@ struct qusb_phy {
 	bool			cable_connected;
 	bool			suspended;
 	bool			dpdm_enable;
+	/* DPDM detection and the gadget share the PHY power. */
+	int			power_enabled_ref;
 
 	struct regulator_desc	dpdm_rdesc;
 	struct regulator_dev	*dpdm_rdev;
@@ -194,6 +196,18 @@ static int qusb_phy_disable_power(struct qusb_phy *qphy)
 	int ret = 0;
 
 	mutex_lock(&qphy->lock);
+
+	if (!qphy->power_enabled_ref) {
+		mutex_unlock(&qphy->lock);
+		return 0;
+	}
+
+	if (qphy->power_enabled_ref > 1) {
+		qphy->power_enabled_ref--;
+		mutex_unlock(&qphy->lock);
+		return 0;
+	}
+	qphy->power_enabled_ref = 0;
 
 	dev_dbg(qphy->phy.dev, "%s:req to turn off regulators\n",
 			__func__);
@@ -276,6 +290,12 @@ static int qusb_phy_enable_power(struct qusb_phy *qphy)
 
 	mutex_lock(&qphy->lock);
 
+	if (qphy->power_enabled_ref) {
+		qphy->power_enabled_ref++;
+		mutex_unlock(&qphy->lock);
+		return 0;
+	}
+
 	dev_dbg(qphy->phy.dev, "%s:req to turn on regulators\n",
 			__func__);
 
@@ -352,6 +372,7 @@ static int qusb_phy_enable_power(struct qusb_phy *qphy)
 		goto unset_refgen;
 	}
 	pr_debug("%s(): QUSB PHY's regulators are turned ON.\n", __func__);
+	qphy->power_enabled_ref = 1;
 
 	mutex_unlock(&qphy->lock);
 
@@ -907,7 +928,6 @@ static int qusb_phy_dpdm_regulator_enable(struct regulator_dev *rdev)
 			return ret;
 		}
 		qphy->dpdm_enable = true;
-		qusb_phy_reset(qphy);
 	}
 
 	return ret;
