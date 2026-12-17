@@ -23,7 +23,6 @@
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/soc/qcom/smd-rpm.h>
-#include <soc/qcom/rpm-smd.h>
 #include <linux/clk.h>
 
 #include <dt-bindings/clock/qcom,rpmcc.h>
@@ -182,6 +181,8 @@ struct rpm_smd_clk_desc {
 
 static DEFINE_MUTEX(rpm_smd_clk_lock);
 
+static struct qcom_smd_rpm *rpmcc_rpm;
+
 static int clk_smd_rpm_prepare(struct clk_hw *hw);
 
 static int clk_smd_rpm_handoff(struct clk_hw *hw)
@@ -193,17 +194,18 @@ static int clk_smd_rpm_set_rate_active(struct clk_smd_rpm *r,
 					uint32_t rate)
 {
 	int ret = 0;
-	struct msm_rpm_kvp req = {
+	struct clk_smd_rpm_req req = {
 		.key = cpu_to_le32(r->rpm_key),
-		.data = (void *)&rate,
-		.length = sizeof(rate),
+		.nbytes = cpu_to_le32(sizeof(u32)),
+		.value = cpu_to_le32(rate),
 	};
 
 	if (*r->last_active_set_vote == rate)
 		return ret;
 
-	ret = msm_rpm_send_message(QCOM_SMD_RPM_ACTIVE_STATE, r->rpm_res_type,
-			r->rpm_clk_id, &req, 1);
+	ret = qcom_rpm_smd_write(rpmcc_rpm, QCOM_SMD_RPM_ACTIVE_STATE,
+				 r->rpm_res_type, r->rpm_clk_id,
+				 &req, sizeof(req));
 	if (ret)
 		return ret;
 
@@ -216,17 +218,18 @@ static int clk_smd_rpm_set_rate_sleep(struct clk_smd_rpm *r,
 					uint32_t rate)
 {
 	int ret = 0;
-	struct msm_rpm_kvp req = {
+	struct clk_smd_rpm_req req = {
 		.key = cpu_to_le32(r->rpm_key),
-		.data = (void *)&rate,
-		.length = sizeof(rate),
+		.nbytes = cpu_to_le32(sizeof(u32)),
+		.value = cpu_to_le32(rate),
 	};
 
 	if (*r->last_sleep_set_vote == rate)
 		return ret;
 
-	ret = msm_rpm_send_message(QCOM_SMD_RPM_SLEEP_STATE, r->rpm_res_type,
-			r->rpm_clk_id, &req, 1);
+	ret = qcom_rpm_smd_write(rpmcc_rpm, QCOM_SMD_RPM_SLEEP_STATE,
+				 r->rpm_res_type, r->rpm_clk_id,
+				 &req, sizeof(req));
 	if (ret)
 		return ret;
 
@@ -402,24 +405,25 @@ static unsigned long clk_smd_rpm_recalc_rate(struct clk_hw *hw,
 static int clk_smd_rpm_enable_scaling(void)
 {
 	int ret = 0;
-	uint32_t value = cpu_to_le32(1);
-	struct msm_rpm_kvp req = {
+	struct clk_smd_rpm_req req = {
 		.key = cpu_to_le32(QCOM_RPM_SMD_KEY_ENABLE),
-		.data = (void *)&value,
-		.length = sizeof(value),
+		.nbytes = cpu_to_le32(sizeof(u32)),
+		.value = cpu_to_le32(1),
 	};
 
-	ret = msm_rpm_send_message(QCOM_SMD_RPM_SLEEP_STATE,
-			QCOM_SMD_RPM_MISC_CLK,
-			QCOM_RPM_SCALING_ENABLE_ID, &req, 1);
+	ret = qcom_rpm_smd_write(rpmcc_rpm, QCOM_SMD_RPM_SLEEP_STATE,
+				 QCOM_SMD_RPM_MISC_CLK,
+				 QCOM_RPM_SCALING_ENABLE_ID,
+				 &req, sizeof(req));
 	if (ret) {
 		pr_err("RPM clock scaling (sleep set) not enabled!\n");
 		return ret;
 	}
 
-	ret = msm_rpm_send_message(QCOM_SMD_RPM_ACTIVE_STATE,
-			QCOM_SMD_RPM_MISC_CLK,
-			QCOM_RPM_SCALING_ENABLE_ID, &req, 1);
+	ret = qcom_rpm_smd_write(rpmcc_rpm, QCOM_SMD_RPM_ACTIVE_STATE,
+				 QCOM_SMD_RPM_MISC_CLK,
+				 QCOM_RPM_SCALING_ENABLE_ID,
+				 &req, sizeof(req));
 	if (ret) {
 		pr_err("RPM clock scaling (active set) not enabled!\n");
 		return ret;
@@ -433,14 +437,15 @@ static int clk_vote_bimc(struct clk_hw *hw, uint32_t rate)
 {
 	int ret = 0;
 	struct clk_smd_rpm *r = to_clk_smd_rpm(hw);
-	struct msm_rpm_kvp req = {
-		.key = r->rpm_key,
-		.data = (void *)&rate,
-		.length = sizeof(rate),
+	struct clk_smd_rpm_req req = {
+		.key = cpu_to_le32(r->rpm_key),
+		.nbytes = cpu_to_le32(sizeof(u32)),
+		.value = cpu_to_le32(rate),
 	};
 
-	ret = msm_rpm_send_message(QCOM_SMD_RPM_ACTIVE_STATE,
-		r->rpm_res_type, r->rpm_clk_id, &req, 1);
+	ret = qcom_rpm_smd_write(rpmcc_rpm, QCOM_SMD_RPM_ACTIVE_STATE,
+				 r->rpm_res_type, r->rpm_clk_id,
+				 &req, sizeof(req));
 	if (ret < 0) {
 		if (ret != -EPROBE_DEFER)
 			WARN(1, "BIMC vote not sent!\n");
@@ -676,6 +681,96 @@ static const struct rpm_smd_clk_desc rpm_clk_msm8996 = {
 	.num_clks = ARRAY_SIZE(msm8996_clks),
 };
 
+/* Voter clocks used by the msm8998 bus scaling driver */
+static DEFINE_CLK_VOTER(snoc_msmbus_clk, snoc_clk, LONG_MAX);
+static DEFINE_CLK_VOTER(bimc_msmbus_clk, bimc_clk, LONG_MAX);
+static DEFINE_CLK_VOTER(snoc_msmbus_a_clk, snoc_a_clk, LONG_MAX);
+static DEFINE_CLK_VOTER(bimc_msmbus_a_clk, bimc_a_clk, LONG_MAX);
+static DEFINE_CLK_VOTER(cnoc_msmbus_clk, cnoc_clk, LONG_MAX);
+static DEFINE_CLK_VOTER(cnoc_msmbus_a_clk, cnoc_a_clk, LONG_MAX);
+
+/* msm8998 */
+DEFINE_CLK_SMD_RPM_BRANCH(msm8998, xo, cxo_a, QCOM_SMD_RPM_MISC_CLK, 0,
+			  19200000);
+DEFINE_CLK_SMD_RPM(msm8998, bimc_clk, bimc_a_clk, QCOM_SMD_RPM_MEM_CLK, 0);
+DEFINE_CLK_SMD_RPM(msm8998, cnoc_periph_clk, cnoc_periph_a_clk,
+		   QCOM_SMD_RPM_BUS_CLK, 0);
+DEFINE_CLK_SMD_RPM(msm8998, snoc_clk, snoc_a_clk, QCOM_SMD_RPM_BUS_CLK, 1);
+DEFINE_CLK_SMD_RPM(msm8998, cnoc_clk, cnoc_a_clk, QCOM_SMD_RPM_BUS_CLK, 2);
+DEFINE_CLK_SMD_RPM(msm8998, ce1_clk, ce1_a_clk, QCOM_SMD_RPM_CE_CLK, 0);
+DEFINE_CLK_SMD_RPM_XO_BUFFER(msm8998, div_clk1, div_clk1_a, 0xb);
+DEFINE_CLK_SMD_RPM(msm8998, ipa_clk, ipa_a_clk, QCOM_SMD_RPM_IPA_CLK, 0);
+DEFINE_CLK_SMD_RPM_XO_BUFFER(msm8998, ln_bb_clk1, ln_bb_clk1_a, 1);
+DEFINE_CLK_SMD_RPM_XO_BUFFER(msm8998, ln_bb_clk2, ln_bb_clk2_a, 2);
+DEFINE_CLK_SMD_RPM_XO_BUFFER_PINCTRL(msm8998, ln_bb_clk3_pin, ln_bb_clk3_a_pin,
+				     3);
+DEFINE_CLK_SMD_RPM(msm8998, mmssnoc_axi_clk, mmssnoc_axi_a_clk,
+		   QCOM_SMD_RPM_MMAXI_CLK, 0);
+DEFINE_CLK_SMD_RPM(msm8998, aggre1_noc_clk, aggre1_noc_a_clk,
+		   QCOM_SMD_RPM_AGGR_CLK, 1);
+DEFINE_CLK_SMD_RPM(msm8998, aggre2_noc_clk, aggre2_noc_a_clk,
+		   QCOM_SMD_RPM_AGGR_CLK, 2);
+DEFINE_CLK_SMD_RPM_QDSS(msm8998, qdss_clk, qdss_a_clk,
+			QCOM_SMD_RPM_MISC_CLK, 1);
+DEFINE_CLK_SMD_RPM_XO_BUFFER(msm8998, rf_clk1, rf_clk1_a, 4);
+DEFINE_CLK_SMD_RPM_XO_BUFFER_PINCTRL(msm8998, rf_clk2_pin, rf_clk2_a_pin, 5);
+DEFINE_CLK_SMD_RPM_XO_BUFFER(msm8998, rf_clk3, rf_clk3_a, 6);
+DEFINE_CLK_SMD_RPM_XO_BUFFER_PINCTRL(msm8998, rf_clk3_pin, rf_clk3_a_pin, 6);
+
+static struct clk_hw *msm8998_clks[] = {
+	[RPM_SMD_XO_CLK_SRC] = &msm8998_xo.hw,
+	[RPM_SMD_XO_A_CLK_SRC] = &msm8998_cxo_a.hw,
+	[RPM_SMD_BIMC_CLK] = &msm8998_bimc_clk.hw,
+	[RPM_SMD_BIMC_A_CLK] = &msm8998_bimc_a_clk.hw,
+	[RPM_SMD_CNOC_PERIPH_CLK] = &msm8998_cnoc_periph_clk.hw,
+	[RPM_SMD_CNOC_PERIPH_A_CLK] = &msm8998_cnoc_periph_a_clk.hw,
+	[RPM_SMD_SNOC_CLK] = &msm8998_snoc_clk.hw,
+	[RPM_SMD_SNOC_A_CLK] = &msm8998_snoc_a_clk.hw,
+	[RPM_SMD_CNOC_CLK] = &msm8998_cnoc_clk.hw,
+	[RPM_SMD_CNOC_A_CLK] = &msm8998_cnoc_a_clk.hw,
+	[RPM_SMD_CE1_CLK] = &msm8998_ce1_clk.hw,
+	[RPM_SMD_CE1_A_CLK] = &msm8998_ce1_a_clk.hw,
+	[RPM_SMD_DIV_CLK1] = &msm8998_div_clk1.hw,
+	[RPM_SMD_DIV_A_CLK1] = &msm8998_div_clk1_a.hw,
+	[RPM_SMD_IPA_CLK] = &msm8998_ipa_clk.hw,
+	[RPM_SMD_IPA_A_CLK] = &msm8998_ipa_a_clk.hw,
+	[RPM_SMD_LN_BB_CLK1] = &msm8998_ln_bb_clk1.hw,
+	[RPM_SMD_LN_BB_CLK1_A] = &msm8998_ln_bb_clk1_a.hw,
+	[RPM_SMD_LN_BB_CLK2] = &msm8998_ln_bb_clk2.hw,
+	[RPM_SMD_LN_BB_CLK2_A] = &msm8998_ln_bb_clk2_a.hw,
+	[RPM_SMD_LN_BB_CLK3_PIN] = &msm8998_ln_bb_clk3_pin.hw,
+	[RPM_SMD_LN_BB_CLK3_A_PIN] = &msm8998_ln_bb_clk3_a_pin.hw,
+	[RPM_SMD_MMSSNOC_AXI_CLK] = &msm8998_mmssnoc_axi_clk.hw,
+	[RPM_SMD_MMSSNOC_AXI_A_CLK] = &msm8998_mmssnoc_axi_a_clk.hw,
+	[RPM_SMD_AGGR1_NOC_CLK] = &msm8998_aggre1_noc_clk.hw,
+	[RPM_SMD_AGGR1_NOC_A_CLK] = &msm8998_aggre1_noc_a_clk.hw,
+	[RPM_SMD_AGGR2_NOC_CLK] = &msm8998_aggre2_noc_clk.hw,
+	[RPM_SMD_AGGR2_NOC_A_CLK] = &msm8998_aggre2_noc_a_clk.hw,
+	[RPM_SMD_QDSS_CLK] = &msm8998_qdss_clk.hw,
+	[RPM_SMD_QDSS_A_CLK] = &msm8998_qdss_a_clk.hw,
+	[RPM_SMD_RF_CLK1] = &msm8998_rf_clk1.hw,
+	[RPM_SMD_RF_CLK1_A] = &msm8998_rf_clk1_a.hw,
+	[RPM_SMD_RF_CLK2_PIN] = &msm8998_rf_clk2_pin.hw,
+	[RPM_SMD_RF_CLK2_A_PIN] = &msm8998_rf_clk2_a_pin.hw,
+	[RPM_SMD_RF_CLK3] = &msm8998_rf_clk3.hw,
+	[RPM_SMD_RF_CLK3_A] = &msm8998_rf_clk3_a.hw,
+	[RPM_SMD_RF_CLK3_PIN] = &msm8998_rf_clk3_pin.hw,
+	[RPM_SMD_RF_CLK3_A_PIN] = &msm8998_rf_clk3_a_pin.hw,
+
+	/* Voter Clocks */
+	[BIMC_MSMBUS_CLK] = &bimc_msmbus_clk.hw,
+	[BIMC_MSMBUS_A_CLK] = &bimc_msmbus_a_clk.hw,
+	[SNOC_MSMBUS_CLK] = &snoc_msmbus_clk.hw,
+	[SNOC_MSMBUS_A_CLK] = &snoc_msmbus_a_clk.hw,
+	[CNOC_MSMBUS_CLK] = &cnoc_msmbus_clk.hw,
+	[CNOC_MSMBUS_A_CLK] = &cnoc_msmbus_a_clk.hw,
+};
+
+static const struct rpm_smd_clk_desc rpm_clk_msm8998 = {
+	.clks = msm8998_clks,
+	.num_rpm_clks = RPM_SMD_MMSSNOC_AXI_A_CLK,
+	.num_clks = ARRAY_SIZE(msm8998_clks),
+};
 
 /* bengal */
 DEFINE_CLK_SMD_RPM_BRANCH(bengal, bi_tcxo, bi_tcxo_ao,
@@ -700,20 +795,12 @@ DEFINE_CLK_SMD_RPM_XO_BUFFER(bengal, rf_clk1, rf_clk1_a, 4);
 DEFINE_CLK_SMD_RPM_XO_BUFFER(bengal, rf_clk2, rf_clk2_a, 5);
 
 /* Voter clocks */
-static DEFINE_CLK_VOTER(snoc_msmbus_clk, snoc_clk, LONG_MAX);
-static DEFINE_CLK_VOTER(bimc_msmbus_clk, bimc_clk, LONG_MAX);
-
-static DEFINE_CLK_VOTER(snoc_msmbus_a_clk, snoc_a_clk, LONG_MAX);
-static DEFINE_CLK_VOTER(bimc_msmbus_a_clk, bimc_a_clk, LONG_MAX);
-
 static DEFINE_CLK_VOTER(mcd_ce1_clk, ce1_clk, 85710000);
 static DEFINE_CLK_VOTER(qcedev_ce1_clk, ce1_clk, 85710000);
 static DEFINE_CLK_VOTER(qcrypto_ce1_clk, ce1_clk, 85710000);
 static DEFINE_CLK_VOTER(qseecom_ce1_clk, ce1_clk, 85710000);
 static DEFINE_CLK_VOTER(scm_ce1_clk, ce1_clk, 85710000);
 
-static DEFINE_CLK_VOTER(cnoc_msmbus_clk, cnoc_clk, LONG_MAX);
-static DEFINE_CLK_VOTER(cnoc_msmbus_a_clk, cnoc_a_clk, LONG_MAX);
 static DEFINE_CLK_VOTER(cnoc_keepalive_a_clk, cnoc_a_clk, LONG_MAX);
 static DEFINE_CLK_VOTER(snoc_keepalive_a_clk, snoc_a_clk, LONG_MAX);
 static DEFINE_CLK_VOTER(vfe_mmrt_msmbus_clk, mmrt_clk, LONG_MAX);
@@ -1081,66 +1168,6 @@ static const struct rpm_smd_clk_desc rpm_clk_sdm660 = {
 	.num_clks = ARRAY_SIZE(sdm660_clks),
 };
 
-/* TODO: WIP */
-/* msm8998 */
-DEFINE_CLK_SMD_RPM_BRANCH(msm8998, cxo, cxo_a, QCOM_SMD_RPM_MISC_CLK,
-			  0, 19200000);
-DEFINE_CLK_SMD_RPM(msm8998, cnoc_periph_clk, cnoc_periph_a_clk,
-		   QCOM_SMD_RPM_BUS_CLK, 0);
-DEFINE_CLK_SMD_RPM(msm8998, snoc_clk, snoc_a_clk, QCOM_SMD_RPM_BUS_CLK, 1);
-DEFINE_CLK_SMD_RPM(msm8998, cnoc_clk, cnoc_a_clk, QCOM_SMD_RPM_BUS_CLK, 2);
-DEFINE_CLK_SMD_RPM(msm8998, bimc_clk, bimc_a_clk, QCOM_SMD_RPM_MEM_CLK, 0);
-DEFINE_CLK_SMD_RPM(msm8998, mmssnoc_axi_clk, mmssnoc_axi_a_clk,
-		   QCOM_SMD_RPM_MMAXI_CLK, 0);
-DEFINE_CLK_SMD_RPM(msm8998, ipa_clk, ipa_a_clk, QCOM_SMD_RPM_IPA_CLK, 0);
-DEFINE_CLK_SMD_RPM(msm8998, ce1_clk, ce1_a_clk, QCOM_SMD_RPM_CE_CLK, 0);
-DEFINE_CLK_SMD_RPM(msm8998, aggre1_noc_clk, aggre1_noc_a_clk,
-		   QCOM_SMD_RPM_AGGR_CLK, 1);
-DEFINE_CLK_SMD_RPM(msm8998, aggre2_noc_clk, aggre2_noc_a_clk,
-		   QCOM_SMD_RPM_AGGR_CLK, 2);
-DEFINE_CLK_SMD_RPM_QDSS(msm8998, qdss_clk, qdss_a_clk,
-			QCOM_SMD_RPM_MISC_CLK, 1);
-
-static struct clk_hw *msm8998_clks[] = {
-	[RPM_SMD_XO_CLK_SRC]        = &msm8998_cxo.hw,
-	[RPM_SMD_XO_A_CLK_SRC]      = &msm8998_cxo_a.hw,
-	[RPM_SMD_CNOC_PERIPH_CLK]   = &msm8998_cnoc_periph_clk.hw,
-	[RPM_SMD_CNOC_PERIPH_A_CLK] = &msm8998_cnoc_periph_a_clk.hw,
-	[RPM_SMD_SNOC_CLK]          = &msm8998_snoc_clk.hw,
-	[RPM_SMD_SNOC_A_CLK]        = &msm8998_snoc_a_clk.hw,
-	[RPM_SMD_CNOC_CLK]          = &msm8998_cnoc_clk.hw,
-	[RPM_SMD_CNOC_A_CLK]        = &msm8998_cnoc_a_clk.hw,
-	[RPM_SMD_BIMC_CLK]          = &msm8998_bimc_clk.hw,
-	[RPM_SMD_BIMC_A_CLK]        = &msm8998_bimc_a_clk.hw,
-	[RPM_SMD_MMSSNOC_AXI_CLK]   = &msm8998_mmssnoc_axi_clk.hw,
-	[RPM_SMD_MMSSNOC_AXI_A_CLK] = &msm8998_mmssnoc_axi_a_clk.hw,
-	[RPM_SMD_IPA_CLK]           = &msm8998_ipa_clk.hw,
-	[RPM_SMD_IPA_A_CLK]         = &msm8998_ipa_a_clk.hw,
-	[RPM_SMD_CE1_CLK]           = &msm8998_ce1_clk.hw,
-	[RPM_SMD_CE1_A_CLK]         = &msm8998_ce1_a_clk.hw,
-	[RPM_SMD_AGGR1_NOC_CLK]     = &msm8998_aggre1_noc_clk.hw,
-	[RPM_SMD_AGGR1_NOC_A_CLK]   = &msm8998_aggre1_noc_a_clk.hw,
-	[RPM_SMD_AGGR2_NOC_CLK]     = &msm8998_aggre2_noc_clk.hw,
-	[RPM_SMD_AGGR2_NOC_A_CLK]   = &msm8998_aggre2_noc_a_clk.hw,
-	[RPM_SMD_QDSS_CLK]          = &msm8998_qdss_clk.hw,
-	[RPM_SMD_QDSS_A_CLK]        = &msm8998_qdss_a_clk.hw,
-
-	/* Voter Clocks */
-	[CXO_DWC3_CLK]              = &cxo_dwc3_clk.hw,
-	[BIMC_MSMBUS_CLK]           = &bimc_msmbus_clk.hw,
-	[BIMC_MSMBUS_A_CLK]         = &bimc_msmbus_a_clk.hw,
-	[SNOC_MSMBUS_CLK]           = &snoc_msmbus_clk.hw,
-	[SNOC_MSMBUS_A_CLK]         = &snoc_msmbus_a_clk.hw,
-	[CNOC_MSMBUS_CLK]           = &cnoc_msmbus_clk.hw,
-	[CNOC_MSMBUS_A_CLK]         = &cnoc_msmbus_a_clk.hw,
-};
-
-static const struct rpm_smd_clk_desc rpm_clk_msm8998 = {
-	.clks = msm8998_clks,
-	.num_rpm_clks = RPM_SMD_MMSSNOC_AXI_A_CLK,
-	.num_clks = ARRAY_SIZE(msm8998_clks),
-};
-
 /* sdm429w SMD clocks */
 DEFINE_CLK_SMD_RPM_BRANCH(sdm429w, bi_tcxo, bi_tcxo_ao,
 					QCOM_SMD_RPM_MISC_CLK, 0, 19200000);
@@ -1268,6 +1295,10 @@ static int rpm_smd_clk_probe(struct platform_device *pdev)
 	struct clk_hw **hw_clks;
 	const struct rpm_smd_clk_desc *desc;
 
+	rpmcc_rpm = dev_get_drvdata(pdev->dev.parent);
+	if (!rpmcc_rpm)
+		return -EPROBE_DEFER;
+
 	is_bengal = of_device_is_compatible(pdev->dev.of_node,
 						"qcom,rpmcc-bengal");
 
@@ -1330,7 +1361,7 @@ static int rpm_smd_clk_probe(struct platform_device *pdev)
 
 		ret = clk_smd_rpm_handoff(hw_clks[i]);
 		if (ret)
-			goto err;
+			pr_warn("rpmcc: handoff failed for clk %d (%d), continuing\n", i, ret);
 	}
 
 	for (i = (desc->num_rpm_clks + 1); i < num_clks; i++) {
@@ -1341,12 +1372,12 @@ static int rpm_smd_clk_probe(struct platform_device *pdev)
 
 		ret = voter_clk_handoff(hw_clks[i]);
 		if (ret)
-			goto err;
+			pr_warn("rpmcc: voter handoff failed for clk %d (%d), continuing\n", i, ret);
 	}
 
 	ret = clk_smd_rpm_enable_scaling();
 	if (ret)
-		goto err;
+		pr_warn("rpmcc: clock scaling enable failed (%d), continuing\n", ret);
 
 	for (i = 0; i < num_clks; i++) {
 		if (!hw_clks[i]) {
