@@ -597,6 +597,10 @@ static const struct of_device_id mpm_gic_chip_data_table[] = {
 		.data = mpm_sdm660_gic_chip_data,
 	},
 	{
+		.compatible = "qcom,mpm-gic-msm8998",
+		.data = mpm_msm8998_gic_chip_data,
+	},
+	{
 		.compatible = "qcom,mpm-gic-msm8937",
 		.data = mpm_msm8937_gic_chip_data,
 	},
