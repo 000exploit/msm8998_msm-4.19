@@ -4,10 +4,12 @@
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/clock/qcom,gcc-msm8998.h>
 #include <dt-bindings/clock/qcom,rpmcc.h>
+#include <dt-bindings/clock/qcom,mmcc-msm8998.h>
+#include <dt-bindings/clock/mdss-10nm-pll-clk.h>
 //#include <dt-bindings/clock/qcom,gpucc-msm8998.h>
-//#include <dt-bindings/clock/qcom,mmcc-msm8998.h>
 #include <dt-bindings/firmware/qcom,scm.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/spmi/spmi.h>
 
 / {
 	model = "Qualcomm Technologies, Inc. MSM 8998";
@@ -18,6 +20,11 @@
 	#address-cells = <2>;
 	#size-cells = <2>;
 
+	aliases {
+		i2c5 = &blsp1_i2c5;
+		ufshc1 = &ufs1;
+	};
+
 	memory@80000000 {
 		device_type = "memory";
 		/* We expect the bootloader to fill in the reg */
@@ -25,13 +32,6 @@
 	};
 
 	clocks {
-		xo: xo {
-			compatible = "fixed-clock";
-			#clock-cells = <0>;
-			clock-frequency = <19200000>;
-			clock-output-names = "xo";
-		};
-		// TODO: duplicated due to rpmcc and gcc differences
 		xo_board: xo_board {
 			compatible = "fixed-clock";
 			#clock-cells = <0>;
@@ -183,19 +183,17 @@
 		interrupts = <GIC_SPI 168 IRQ_TYPE_EDGE_RISING>;
 		qcom,rpm-msg-ram = <&rpm_msg_ram>;
 		mboxes = <&apcs_glb 0>;
+
+		rpm_requests: rpm-requests {
+			compatible = "qcom,rpm-msm8998";
+			qcom,glink-channels = "rpm_requests";
+
+			clock_rpmcc: clock-controller {
+				compatible = "qcom,rpmcc-msm8998", "qcom,rpmcc";
+				#clock-cells = <1>;
+			};
+		};
 	}; // rpm-glink
-
-	rpm_bus: qcom,rpm-smd {
-		compatible = "qcom,rpm-smd";
-		rpm-channel-name = "rpm_requests";
-		rpm-channel-type = <15>; /* SMD_APPS_RPM */
-		interrupts = <GIC_SPI 168 IRQ_TYPE_EDGE_RISING>;
-	}; // rpm_bus
-
-	clock_rpmcc: qcom,rpmcc {
-		compatible = "qcom,rpmcc-msm8998", "qcom,rpmcc";
-		#clock-cells = <1>;
-	}; // clock_rpmcc
 
 	timer {
 		compatible = "arm,armv8-timer";
@@ -207,7 +205,7 @@
 		clock-frequency = <19200000>;
 	}; // timer
 
-	reserved-memory {
+	reserved_memory: reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
@@ -345,15 +343,10 @@
 			linux,cma-default;
 		}; // linux,cma
 
-		cont_splash_mem: splash_region@9d600000 {
-			reg = <0x0 0x9d600000 0x0 0x02400000>;
-			label = "cont_splash_mem";
-		};
-
 		// TODO: reserved-memory
 	}; // reserved-memory
 
-	soc: soc@0 {
+	soc: soc {
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges = <0 0 0 0xffffffff>;
@@ -380,6 +373,94 @@
 			reg-names = "pshold-base", "tcsr-boot-misc-detect";
 		}; // restart
 
+		qcom,msm-imem@146bf000 {
+			compatible = "qcom,msm-imem";
+			reg = <0x146bf000 0x1000>;
+			ranges = <0x0 0x146bf000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			mem_dump_table@10 {
+				compatible = "qcom,msm-imem-mem_dump_table";
+				reg = <0x10 0x8>;
+			};
+
+			dload_type@1c {
+				compatible = "qcom,msm-imem-dload-type";
+				reg = <0x1c 0x4>;
+			};
+
+			restart_reason@65c {
+				compatible = "qcom,msm-imem-restart_reason";
+				reg = <0x65c 0x4>;
+			};
+
+			boot_stats@6b0 {
+				compatible = "qcom,msm-imem-boot_stats";
+				reg = <0x6b0 0x20>;
+			};
+
+			kaslr_offset@6d0 {
+				compatible = "qcom,msm-imem-kaslr_offset";
+				reg = <0x6d0 0xc>;
+			};
+
+			pil@94c {
+				compatible = "qcom,msm-imem-pil";
+				reg = <0x94c 0xc8>;
+			};
+
+			diag_dload@c8 {
+				compatible = "qcom,msm-imem-diag-dload";
+				reg = <0xc8 0xc8>;
+			};
+		};
+
+		spmi_bus: qcom,spmi@800f000 {
+			compatible = "qcom,spmi-pmic-arb";
+			reg = <0x800f000 0x1000>,
+			      <0x8400000 0x1000000>,
+			      <0x9400000 0x1000000>,
+			      <0xa400000 0x220000>,
+			      <0x800a000 0x3000>;
+			reg-names = "core", "chnls", "obsrvr", "intr", "cnfg";
+			interrupt-names = "periph_irq";
+			interrupts = <GIC_SPI 326 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,ee = <0>;
+			qcom,channel = <0>;
+			qcom,reserved-chan = <511>;
+			#address-cells = <2>;
+			#size-cells = <0>;
+			interrupt-controller;
+			#interrupt-cells = <4>;
+			cell-index = <0>;
+			status = "ok";
+		};
+
+		blsp1_i2c5: i2c@c179000 {
+			compatible = "qcom,i2c-msm-v2";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0xc179000 0x600>;
+			reg-names = "qup_phys_addr";
+			interrupt-names = "qup_irq";
+			interrupts = <GIC_SPI 99 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,master-id = <86>;
+			qcom,clk-freq-out = <400000>;
+			qcom,clk-freq-in = <19200000>;
+			qcom,disable-dma;
+			clock-names = "iface_clk", "core_clk";
+			clocks = <&clock_gcc GCC_BLSP1_AHB_CLK>,
+				 <&clock_gcc GCC_BLSP1_QUP5_I2C_APPS_CLK>;
+			qcom,i2c-dat = <&tlmm 87 0x00>;
+			qcom,i2c-clk = <&tlmm 88 0x00>;
+			pinctrl-names = "i2c_active", "i2c_sleep", "i2c_bitbang";
+			pinctrl-0 = <&i2c_5_active>;
+			pinctrl-1 = <&i2c_5_sleep>;
+			pinctrl-2 = <&i2c_5_bitbang>;
+			status = "disabled";
+		};
+
 		clock_gcc: qcom,gcc@100000 {
 			compatible = "qcom,gcc-msm8998";
 			reg = <0x100000 0xb0000>;
@@ -387,15 +468,73 @@
 			#clock-cells = <1>;
 			#reset-cells = <1>;
 			clock-names = "xo";
-			clocks = <&xo>;
+			clocks = <&xo_board>;
 		}; // clock_gcc
 
-		// TODO: port mmcc and describe pll
-		clock_mmss: mmcc-stub {
-			compatible = "fixed-clock";
+		mmcc: clock-controller@c8c0000 {
+			compatible = "qcom,mmcc-msm8998";
+			reg = <0x0c8c0000 0x40000>;
 			#clock-cells = <1>;
-			clock-frequency = <19200000>;
-		}; // clock_mmss
+			#reset-cells = <1>;
+			#power-domain-cells = <1>;
+
+			clock-names = "xo", "gpll0",
+				      "dsi0dsi", "dsi0byte",
+				      "dsi1dsi", "dsi1byte",
+				      "hdmipll", "dplink", "dpvco",
+				      "core_bi_pll_test_se";
+			clocks = <&xo_board>,
+				 <&clock_gcc GPLL0_OUT_MAIN>,
+				 <&mdss_dsi0_pll PCLK_SRC_0_CLK>,
+				 <&mdss_dsi0_pll BYTECLK_SRC_0_CLK>,
+				 <&mdss_dsi1_pll PCLK_SRC_1_CLK>,
+				 <&mdss_dsi1_pll BYTECLK_SRC_1_CLK>,
+				 <0>, <0>, <0>, <0>;
+		};
+
+		mmss_smmu: iommu@cd00000 {
+			compatible = "qcom,smmu-v2";
+			reg = <0x0cd00000 0x40000>;
+			#iommu-cells = <1>;
+
+			qcom,skip-init;
+			qcom,no-smr-check;
+			qcom,register-save;
+
+			power-domains = <&mmcc BIMC_SMMU_GDSC>;
+
+			clocks = <&mmcc MNOC_AHB_CLK>,
+				 <&mmcc BIMC_SMMU_AHB_CLK>,
+				 <&clock_rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
+				 <&mmcc BIMC_SMMU_AXI_CLK>;
+			clock-names = "mmss_mnoc_ahb_clk",
+				      "mmss_bimc_smmu_ahb_clk",
+				      "mmssnoc_axi_clk",
+				      "mmss_bimc_smmu_axi_clk";
+
+			#global-interrupts = <0>;
+			interrupts =
+				<GIC_SPI 263 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 266 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 267 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 268 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 244 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 245 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 249 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 253 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 255 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 256 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 260 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 262 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 272 IRQ_TYPE_LEVEL_HIGH>;
+		};
 
 		tcsr_mutex_block: syscon@1f40000 {
 			compatible = "syscon";
@@ -467,6 +606,45 @@
 					bias-pull-up;
 				};
 			}; // sdc2_off
+
+			ufs_dev_reset_assert: ufs-dev-reset-assert {
+				config {
+					pins = "ufs_reset";
+					bias-pull-down;
+					drive-strength = <8>;
+					output-low;
+				};
+			};
+
+			ufs_dev_reset_deassert: ufs-dev-reset-deassert {
+				config {
+					pins = "ufs_reset";
+					bias-pull-down;
+					drive-strength = <8>;
+					output-high;
+				};
+			};
+
+			i2c_5_active: blsp1-i2c5-active-state {
+				pins = "gpio87", "gpio88";
+				function = "blsp_i2c5";
+				drive-strength = <2>;
+				bias-disable;
+			};
+
+			i2c_5_sleep: blsp1-i2c5-sleep-state {
+				pins = "gpio87", "gpio88";
+				function = "blsp_i2c5";
+				drive-strength = <2>;
+				bias-disable;
+			};
+
+			i2c_5_bitbang: blsp1-i2c5-bitbang-state {
+				pins = "gpio87", "gpio88";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
 		}; // tlmm
 
 		rpm_msg_ram: sram@778000 {
@@ -478,6 +656,486 @@
 			compatible = "qcom,msm8998-apcs-hmss-global";
 			reg = <0x17911000 0x1000>;
 			#mbox-cells = <1>;
+		};
+
+		gdsc_usb30: qcom,gdsc@10f004 {
+			compatible = "qcom,gdsc";
+			reg = <0x10f004 0x4>;
+			regulator-name = "gdsc_usb30";
+			status = "disabled";
+		};
+
+		gdsc_pcie_0: qcom,gdsc@16b004 {
+			compatible = "qcom,gdsc";
+			reg = <0x16b004 0x4>;
+			regulator-name = "gdsc_pcie_0";
+			status = "disabled";
+		};
+
+		gdsc_ufs: qcom,gdsc@175004 {
+			compatible = "qcom,gdsc";
+			reg = <0x175004 0x4>;
+			regulator-name = "gdsc_ufs";
+			status = "disabled";
+		};
+
+		gdsc_hlos1_vote_lpass_adsp: qcom,gdsc@17d034 {
+			compatible = "qcom,gdsc";
+			reg = <0x17d034 0x4>;
+			regulator-name = "gdsc_hlos1_vote_lpass_adsp";
+			qcom,no-status-check-on-disable;
+			qcom,gds-timeout = <500>;
+			status = "disabled";
+		};
+
+		gdsc_hlos1_vote_lpass_core: qcom,gdsc@17d038 {
+			compatible = "qcom,gdsc";
+			reg = <0x17d038 0x4>;
+			regulator-name = "gdsc_hlos1_vote_lpass_core";
+			qcom,no-status-check-on-disable;
+			qcom,gds-timeout = <500>;
+			status = "disabled";
+		};
+
+		usb3: ssusb@a800000 {
+			compatible = "qcom,dwc-usb3-msm";
+			reg = <0x0a800000 0xf8c00>,
+			      <0x0c016000 0x400>;
+			reg-names = "core_base", "ahb2phy_base";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges;
+
+			interrupts = <GIC_SPI 347 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 243 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 180 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "hs_phy_irq", "ss_phy_irq",
+					  "pwr_event_irq";
+
+			USB3_GDSC-supply = <&gdsc_usb30>;
+
+			qcom,msm-bus,name = "usb3";
+			qcom,msm-bus,num-cases = <2>;
+			qcom,msm-bus,num-paths = <1>;
+			qcom,msm-bus,vectors-KBps =
+					<61 512 0 0>,
+					<61 512 240000 800000>;
+
+			qcom,dwc-usb3-msm-tx-fifo-size = <21288>;
+
+			clocks = <&clock_gcc GCC_USB30_MASTER_CLK>,
+				 <&clock_gcc GCC_CFG_NOC_USB3_AXI_CLK>,
+				 <&clock_gcc GCC_AGGRE1_USB3_AXI_CLK>,
+				 <&clock_gcc GCC_USB30_MOCK_UTMI_CLK>,
+				 <&clock_gcc GCC_USB30_SLEEP_CLK>,
+				 <&xo_board>;
+			clock-names = "core_clk", "iface_clk", "bus_aggr_clk",
+				      "utmi_clk", "sleep_clk", "xo";
+
+			qcom,core-clk-rate = <120000000>;
+			qcom,core-clk-rate-hs = <60000000>;
+
+			resets = <&clock_gcc GCC_USB_30_BCR>;
+			reset-names = "core_reset";
+
+			status = "disabled";
+
+			usb3_dwc3: dwc3@a800000 {
+				compatible = "snps,dwc3";
+				reg = <0x0a800000 0xcd00>;
+				interrupt-parent = <&intc>;
+				interrupts = <GIC_SPI 131 IRQ_TYPE_LEVEL_HIGH>;
+				usb-phy = <&qusb_phy0>, <&ssphy>;
+				tx-fifo-resize;
+				snps,disable-clk-gating;
+				snps,has-lpm-erratum;
+				snps,hird-threshold = /bits/ 8 <0x10>;
+			};
+		};
+
+		qusb_phy0: qusb@c012000 {
+			compatible = "qcom,qusb2phy-v2";
+			reg = <0x0c012000 0x2a8>,
+			      <0x01fcb24c 0x4>;
+			reg-names = "qusb_phy_base",
+				    "tcsr_clamp_dig_n_1p8";
+
+			qcom,qusb-phy-reg-offset =
+				<0x23c /* QUSB2PHY_PORT_TUNE1 */
+				 0x1a0 /* QUSB2PHY_PLL_COMMON_STATUS_ONE */
+				 0x210 /* QUSB2PHY_PWR_CTRL1 */
+				 0x22c /* QUSB2PHY_INTR_CTRL */
+				 0xa8  /* QUSB2PHY_PLL_CORE_INPUT_OVERRIDE */
+				 0x24c /* QUSB2PHY_TEST1 */
+				 0x198 /* QUSB2PHY_PLL_BIAS_CONTROL_2 */
+				 0x27c /* QUSB2PHY_DEBUG_CTRL1 */
+				 0x280 /* QUSB2PHY_DEBUG_CTRL2 */
+				 0x284 /* QUSB2PHY_DEBUG_CTRL3 */
+				 0x288 /* QUSB2PHY_DEBUG_CTRL4 */
+				 0x2a0>; /* QUSB2PHY_STAT5 */
+
+			qcom,qusb-phy-init-seq =
+				/* <value reg_offset> */
+				<0x80 0x0
+				 0x13 0x04
+				 0x7c 0x18c
+				 0x80 0x2c
+				 0x0a 0x184
+				 0x00 0x240>;
+			phy_type = "utmi";
+
+			clocks = <&clock_rpmcc RPM_SMD_LN_BB_CLK1>,
+				 <&clock_gcc GCC_RX1_USB2_CLKREF_CLK>,
+				 <&clock_gcc GCC_USB_PHY_CFG_AHB2PHY_CLK>;
+			clock-names = "ref_clk_src", "ref_clk", "cfg_ahb_clk";
+
+			resets = <&clock_gcc GCC_QUSB2PHY_PRIM_BCR>;
+			reset-names = "phy_reset";
+
+			status = "disabled";
+		};
+
+		ssphy: ssphy@c010000 {
+			compatible = "qcom,usb-ssphy-qmp-v2";
+			reg = <0x0c010000 0xe0c>,
+			      <0x01fcb244 0x4>,
+			      <0x01fcb248 0x4>;
+			reg-names = "qmp_phy_base",
+				    "vls_clamp_reg",
+				    "tcsr_usb3_dp_phymode";
+			qcom,vbus-valid-override;
+			qcom,qmp-phy-init-seq =
+				/* <reg_offset, value, delay> */
+				<0x138 0x30 0x00
+				 0x034 0x04 0x01
+				 0x080 0x14 0x00
+				 0x03c 0x06 0x00
+				 0x08c 0x08 0x00
+				 0x15c 0x06 0x00
+				 0x164 0x01 0x00
+				 0x13c 0x80 0x00
+				 0x0b0 0x82 0x00
+				 0x0b8 0xab 0x00
+				 0x0bc 0xea 0x00
+				 0x0c0 0x02 0x00
+				 0x060 0x06 0x00
+				 0x068 0x16 0x00
+				 0x070 0x36 0x00
+				 0x0dc 0x00 0x00
+				 0x0d8 0x3f 0x00
+				 0x0f8 0x01 0x00
+				 0x0f4 0xc9 0x00
+				 0x148 0x0a 0x00
+				 0x0a0 0x00 0x00
+				 0x09c 0x34 0x00
+				 0x098 0x15 0x00
+				 0x090 0x04 0x00
+				 0x154 0x00 0x00
+				 0x094 0x00 0x00
+				 0x0f0 0x00 0x00
+				 0x00c 0x0a 0x00
+				 0x048 0x07 0x00
+				 0x0d0 0x80 0x00
+				 0x184 0x01 0x00
+				 0x010 0x01 0x00
+				 0x01c 0x31 0x00
+				 0x020 0x01 0x00
+				 0x014 0x00 0x00
+				 0x018 0x00 0x00
+				 0x024 0x85 0x00
+				 0x028 0x07 0x00
+				 0x430 0x0b 0x00
+				 0x4d4 0x0f 0x00
+				 0x4d8 0x4e 0x00
+				 0x4dc 0x18 0x00
+				 0x4f8 0x07 0x00
+				 0x4fc 0x80 0x00
+				 0x504 0x43 0x00
+				 0x50c 0x1c 0x00
+				 0x434 0x75 0x00
+				 0x43c 0x00 0x00
+				 0x440 0x00 0x00
+				 0x444 0x80 0x00
+				 0x408 0x0a 0x00
+				 0x414 0x06 0x00
+				 0x500 0x00 0x00
+				 0x4c0 0x03 0x00
+				 0x564 0x05 0x00
+				 0x830 0x0b 0x00
+				 0x8d4 0x0f 0x00
+				 0x8d8 0x4e 0x00
+				 0x8dc 0x18 0x00
+				 0x8f8 0x07 0x00
+				 0x8fc 0x80 0x00
+				 0x904 0x43 0x00
+				 0x90c 0x1c 0x00
+				 0x834 0x75 0x00
+				 0x83c 0x00 0x00
+				 0x840 0x00 0x00
+				 0x844 0x80 0x00
+				 0x808 0x0a 0x00
+				 0x814 0x06 0x00
+				 0x900 0x00 0x00
+				 0x8c0 0x03 0x00
+				 0x964 0x05 0x00
+				 0x260 0x10 0x00
+				 0x2a4 0x12 0x00
+				 0x28c 0x16 0x00
+				 0x244 0x00 0x00
+				 0x660 0x10 0x00
+				 0x6a4 0x12 0x00
+				 0x68c 0x16 0x00
+				 0x644 0x00 0x00
+				 0xcc8 0x83 0x00
+				 0xccc 0x09 0x00
+				 0xcd0 0xa2 0x00
+				 0xcd4 0x40 0x00
+				 0xcc4 0x02 0x00
+				 0xc80 0xd1 0x00
+				 0xc84 0x1f 0x00
+				 0xc88 0x47 0x00
+				 0xc64 0x1b 0x00
+				 0xc0c 0x9f 0x00
+				 0xc10 0x9f 0x00
+				 0xc14 0xb7 0x00
+				 0xc18 0x4e 0x00
+				 0xc1c 0x65 0x00
+				 0xc20 0x6b 0x00
+				 0xc24 0x15 0x00
+				 0xc28 0x0d 0x00
+				 0xc2c 0x15 0x00
+				 0xc30 0x0d 0x00
+				 0xc34 0x15 0x00
+				 0xc38 0x0d 0x00
+				 0xc3c 0x15 0x00
+				 0xc40 0x0d 0x00
+				 0xc44 0x15 0x00
+				 0xc48 0x0d 0x00
+				 0xc4c 0x15 0x00
+				 0xc50 0x0d 0x00
+				 0xc5c 0x02 0x00
+				 0xca0 0x04 0x00
+				 0xc8c 0x44 0x00
+				 0xc70 0xe7 0x00
+				 0xc74 0x03 0x00
+				 0xc78 0x40 0x00
+				 0xc7c 0x00 0x00
+				 0xdd8 0x8a 0x00
+				 0xcb8 0x75 0x00
+				 0xcb0 0x86 0x00
+				 0xcbc 0x13 0x00
+				 0xffffffff 0xffffffff 0x00>;
+
+			qcom,qmp-phy-reg-offset =
+				<0xd74 /* USB3_PHY_PCS_STATUS */
+				 0xcd8 /* USB3_PHY_AUTONOMOUS_MODE_CTRL */
+				 0xcdc /* USB3_PHY_LFPS_RXTERM_IRQ_CLEAR */
+				 0xc04 /* USB3_PHY_POWER_DOWN_CONTROL */
+				 0xc00 /* USB3_PHY_SW_RESET */
+				 0xc08 /* USB3_PHY_START */
+				 0xa00>; /* USB3PHY_PCS_MISC_TYPEC_CTRL */
+
+			clocks = <&clock_gcc GCC_USB3_PHY_AUX_CLK>,
+				 <&clock_gcc GCC_USB3_PHY_PIPE_CLK>,
+				 <&clock_rpmcc RPM_SMD_LN_BB_CLK1>,
+				 <&clock_gcc GCC_USB3_CLKREF_CLK>;
+			clock-names = "aux_clk", "pipe_clk", "ref_clk_src",
+				      "ref_clk";
+
+			resets = <&clock_gcc GCC_USB3_PHY_BCR>,
+				 <&clock_gcc GCC_USB3PHY_PHY_BCR>;
+			reset-names = "phy_reset", "phy_phy_reset";
+
+			status = "disabled";
+		};
+
+		ufsphy1: ufsphy@1da7000 {
+			compatible = "qcom,ufs-phy-qmp-v3";
+			reg = <0x1da7000 0x1000>;
+			reg-names = "phy_mem";
+			#phy-cells = <0>;
+
+			clock-names = "ref_clk_src", "ref_clk", "ref_aux_clk";
+			clocks = <&clock_rpmcc RPM_SMD_LN_BB_CLK1>,
+				 <&clock_gcc GCC_UFS_CLKREF_CLK>,
+				 <&clock_gcc GCC_UFS_PHY_AUX_CLK>;
+			lanes-per-direction = <2>;
+
+			status = "disabled";
+		};
+
+		ufs_ice: ufsice@1db0000 {
+			compatible = "qcom,ice";
+			reg = <0x1db0000 0x8000>;
+			qcom,enable-ice-clk;
+			clock-names = "ufs_core_clk", "bus_clk",
+				      "iface_clk", "ice_core_clk";
+			clocks = <&clock_gcc GCC_UFS_AXI_CLK>,
+				 <&clock_gcc GCC_AGGRE1_UFS_AXI_CLK>,
+				 <&clock_gcc GCC_UFS_AHB_CLK>,
+				 <&clock_gcc GCC_UFS_ICE_CORE_CLK>;
+			qcom,op-freq-hz = <0>, <0>, <0>, <300000000>;
+			vdd-hba-supply = <&gdsc_ufs>;
+			qcom,msm-bus,name = "ufs_ice_noc";
+			qcom,msm-bus,num-cases = <2>;
+			qcom,msm-bus,num-paths = <1>;
+			qcom,msm-bus,vectors-KBps =
+					<1 650 0 0>,
+					<1 650 1000 0>;
+			qcom,bus-vector-names = "MIN", "MAX";
+			qcom,instance-type = "ufs";
+
+			status = "disabled";
+		};
+
+		ufs1: ufshc@1da4000 {
+			compatible = "qcom,ufshc";
+			reg = <0x1da4000 0x3000>,
+			      <0x1db0000 0x8000>;
+			reg-names = "ufs_mem", "ufs_ice";
+			interrupts = <GIC_SPI 265 IRQ_TYPE_LEVEL_HIGH>;
+			phys = <&ufsphy1>;
+			phy-names = "ufsphy";
+
+			clock-names = "core_clk", "bus_aggr_clk", "iface_clk",
+				      "core_clk_unipro", "core_clk_ice",
+				      "ref_clk", "tx_lane0_sync_clk",
+				      "rx_lane0_sync_clk", "rx_lane1_sync_clk";
+			clocks = <&clock_gcc GCC_UFS_AXI_CLK>,
+				 <&clock_gcc GCC_AGGRE1_UFS_AXI_CLK>,
+				 <&clock_gcc GCC_UFS_AHB_CLK>,
+				 <&clock_gcc GCC_UFS_UNIPRO_CORE_CLK>,
+				 <&clock_gcc GCC_UFS_ICE_CORE_CLK>,
+				 <&clock_rpmcc RPM_SMD_LN_BB_CLK1>,
+				 <&clock_gcc GCC_UFS_TX_SYMBOL_0_CLK>,
+				 <&clock_gcc GCC_UFS_RX_SYMBOL_0_CLK>,
+				 <&clock_gcc GCC_UFS_RX_SYMBOL_1_CLK>;
+			freq-table-hz = <50000000 200000000>,
+					<0 0>,
+					<0 0>,
+					<37500000 150000000>,
+					<75000000 300000000>,
+					<0 0>,
+					<0 0>,
+					<0 0>,
+					<0 0>;
+
+			lanes-per-direction = <2>;
+			spm-level = <5>;
+			dev-ref-clk-freq = <0>; /* 19.2 MHz */
+
+			non-removable;
+
+			qcom,msm-bus,name = "ufs1";
+			qcom,msm-bus,num-cases = <22>;
+			qcom,msm-bus,num-paths = <2>;
+			qcom,msm-bus,vectors-KBps =
+				/* No vote */
+				<95 512 0 0>, <1 650 0 0>,
+				/* PWM G1 */
+				<95 512 922 0>, <1 650 1000 0>,
+				/* PWM G2 */
+				<95 512 1844 0>, <1 650 1000 0>,
+				/* PWM G3 */
+				<95 512 3688 0>, <1 650 1000 0>,
+				/* PWM G4 */
+				<95 512 7376 0>, <1 650 1000 0>,
+				/* PWM G1 L2 */
+				<95 512 1844 0>, <1 650 1000 0>,
+				/* PWM G2 L2 */
+				<95 512 3688 0>, <1 650 1000 0>,
+				/* PWM G3 L2 */
+				<95 512 7376 0>, <1 650 1000 0>,
+				/* PWM G4 L2 */
+				<95 512 14752 0>, <1 650 1000 0>,
+				/* HS G1 RA */
+				<95 512 127796 0>, <1 650 1000 0>,
+				/* HS G2 RA */
+				<95 512 255591 0>, <1 650 1000 0>,
+				/* HS G3 RA */
+				<95 512 2097152 0>, <1 650 102400 0>,
+				/* HS G1 RA L2 */
+				<95 512 255591 0>, <1 650 1000 0>,
+				/* HS G2 RA L2 */
+				<95 512 511181 0>, <1 650 1000 0>,
+				/* HS G3 RA L2 */
+				<95 512 4194304 0>, <1 650 204800 0>,
+				/* HS G1 RB */
+				<95 512 149422 0>, <1 650 1000 0>,
+				/* HS G2 RB */
+				<95 512 298189 0>, <1 650 1000 0>,
+				/* HS G3 RB */
+				<95 512 2097152 0>, <1 650 102400 0>,
+				/* HS G1 RB L2 */
+				<95 512 298189 0>, <1 650 1000 0>,
+				/* HS G2 RB L2 */
+				<95 512 596378 0>, <1 650 1000 0>,
+				/* HS G3 RB L2 */
+				<95 512 4194304 0>, <1 650 204800 0>,
+				/* Max bandwidth */
+				<95 512 7643136 0>, <1 650 307200 0>;
+			qcom,bus-vector-names = "MIN",
+				"PWM_G1_L1", "PWM_G2_L1", "PWM_G3_L1",
+				"PWM_G4_L1", "PWM_G1_L2", "PWM_G2_L2",
+				"PWM_G3_L2", "PWM_G4_L2",
+				"HS_RA_G1_L1", "HS_RA_G2_L1", "HS_RA_G3_L1",
+				"HS_RA_G1_L2", "HS_RA_G2_L2", "HS_RA_G3_L2",
+				"HS_RB_G1_L1", "HS_RB_G2_L1", "HS_RB_G3_L1",
+				"HS_RB_G1_L2", "HS_RB_G2_L2", "HS_RB_G3_L2",
+				"MAX";
+
+			qcom,pm-qos-cpu-groups = <0x0F 0xF0>;
+			qcom,pm-qos-cpu-group-latency-us = <70 70>;
+			qcom,pm-qos-default-cpu = <0>;
+
+			pinctrl-names = "dev-reset-assert", "dev-reset-deassert";
+			pinctrl-0 = <&ufs_dev_reset_assert>;
+			pinctrl-1 = <&ufs_dev_reset_deassert>;
+
+			resets = <&clock_gcc GCC_UFS_BCR>;
+			reset-names = "core_reset";
+
+			status = "disabled";
+		};
+
+		qcom_ion: qcom,ion {
+			compatible = "qcom,msm-ion";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			system_heap: qcom,ion-heap@25 {
+				reg = <25>;
+				qcom,ion-heap-type = "SYSTEM";
+			};
+
+			adsp_heap: qcom,ion-heap@22 {
+				reg = <22>;
+				memory-region = <&adsp_mem>;
+				qcom,ion-heap-type = "DMA";
+			};
+
+			qseecom_heap: qcom,ion-heap@27 {
+				reg = <27>;
+				memory-region = <&qseecom_mem>;
+				qcom,ion-heap-type = "DMA";
+			};
+		};
+
+		qcom_seecom: qseecom@86600000 {
+			compatible = "qcom,qseecom";
+			reg = <0x86600000 0x2200000>;
+			reg-names = "secapp-region";
+			qcom,hlos-num-ce-hw-instances = <1>;
+			qcom,hlos-ce-hw-instance = <0>;
+			qcom,qsee-ce-hw-instance = <0>;
+			qcom,disk-encrypt-pipe-pair = <2>;
+			qcom,support-fde;
+			qcom,fde-key-size;
+			qcom,no-clock-support;
+			qcom,appsbl-qseecom-support;
+			qcom,commonlib64-loaded-by-uefi;
+			qcom,ce-opp-freq = <171430000>;
+			qcom,qsee-reentrancy-support = <2>;
 		};
 
 	}; // soc
@@ -504,3 +1162,5 @@
 };
 
 #include "msm8998-bus.dtsi"
+#include "msm8998-sde.dtsi"
+#include "msm8998-sde-pll.dtsi"

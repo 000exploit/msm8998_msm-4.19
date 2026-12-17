@@ -178,9 +178,8 @@
 			qcom,setrate-only-clk;
 			qcom,bus-type = <1>;
 			clock-names = "bus_clk", "bus_a_clk";
-			// FIXME: mmcc clk_ahb_clk_src
-			clocks = <&clock_mmss 0>,
-			     <&clock_mmss 0>;
+			clocks = <&mmcc AHB_CLK_SRC>,
+			     <&mmcc AHB_CLK_SRC>;
 		};
 
 
@@ -1242,8 +1241,7 @@
 			qcom,slv-rpm-id = <ICBID_SLAVE_VMEM_CFG>;
 			qcom,enable-only-clk;
 			clock-names = "node_clk";
-			// FIXME: mmcc clk_mmss_mnoc_maxi_clk
-			clocks = <&clock_mmss 0>;
+			clocks = <&mmcc MNOC_MAXI_CLK>;
 		};
 
 		slv_mmss_clk_xpu_cfg:slv-mmss-clk-xpu-cfg {
@@ -1319,8 +1317,7 @@
 			qcom,bus-dev = <&fab_mnoc>;
 			qcom,slv-rpm-id = <ICBID_SLAVE_VMEM>;
 			clock-names = "node_clk";
-			// FIXME: mmcc clk_mmss_mnoc_maxi_clk
-			clocks = <&clock_mmss 0>;
+			clocks = <&mmcc MNOC_MAXI_CLK>;
 		};
 
 		slv_srvc_mnoc:slv-srvc-mnoc {

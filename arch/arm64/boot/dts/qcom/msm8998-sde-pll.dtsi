@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MSM8998 MDSS DSI 10nm PLLs */
+
+&soc {
+	mdss_dsi0_pll: qcom,mdss_dsi0_pll@c994a00 {
+		compatible = "qcom,mdss_dsi_pll_10nm";
+		label = "MDSS DSI 0 PLL";
+		cell-index = <0>;
+		#clock-cells = <1>;
+		reg = <0x0c994a00 0x1e0>,
+		      <0x0c994400 0x800>,
+		      <0x0c8c2304 0x8>,
+		      <0x0c994200 0x100>;
+		reg-names = "pll_base", "phy_base", "gdsc_base",
+			    "dynamic_pll_base";
+		clocks = <&mmcc MDSS_AHB_CLK>;
+		clock-names = "iface_clk";
+		clock-rate = <0>;
+		power-domains = <&mmcc MDSS_GDSC>;
+		qcom,dsi-pll-ssc-en;
+		qcom,dsi-pll-ssc-mode = "down-spread";
+	};
+
+	mdss_dsi1_pll: qcom,mdss_dsi1_pll@c996a00 {
+		compatible = "qcom,mdss_dsi_pll_10nm";
+		label = "MDSS DSI 1 PLL";
+		cell-index = <1>;
+		#clock-cells = <1>;
+		reg = <0x0c996a00 0x1e0>,
+		      <0x0c996400 0x800>,
+		      <0x0c8c2304 0x8>,
+		      <0x0c996200 0x100>;
+		reg-names = "pll_base", "phy_base", "gdsc_base",
+			    "dynamic_pll_base";
+		clocks = <&mmcc MDSS_AHB_CLK>;
+		clock-names = "iface_clk";
+		clock-rate = <0>;
+		power-domains = <&mmcc MDSS_GDSC>;
+		qcom,dsi-pll-ssc-en;
+		qcom,dsi-pll-ssc-mode = "down-spread";
+	};
+};

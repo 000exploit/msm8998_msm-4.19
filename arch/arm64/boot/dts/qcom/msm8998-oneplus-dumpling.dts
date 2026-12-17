@@ -14,5 +14,6 @@
 };
 
 &framebuffer0 {
+	reg = <0 0x9d400000 0 0x8e6200>;
 	height = <2160>;
 };
