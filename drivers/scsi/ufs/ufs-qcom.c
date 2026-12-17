@@ -2390,17 +2390,18 @@ static int ufs_qcom_clk_scale_down_post_change(struct ufs_hba *hba)
 		}
 	}
 
-	switch (curr_freq) {
-	case 37500000:
+	/*
+	 * The UNIPRO core clock is derived from GPLL0, whose actual rate can
+	 * differ slightly from the nominal 600 MHz used in the frequency
+	 * tables (e.g. 595.2 MHz on MSM8998). Accept the resulting rounded
+	 * 37.2/74.4 MHz rates instead of matching only the nominal values.
+	 */
+	if (curr_freq > 36000000 && curr_freq <= 39000000)
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 38, 2);
-		break;
-	case 75000000:
+	else if (curr_freq > 72000000 && curr_freq <= 78000000)
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 75, 3);
-		break;
-	default:
+	else
 		err = -EINVAL;
-		break;
-	}
 
 	return err;
 }
