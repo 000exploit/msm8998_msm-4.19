@@ -1071,6 +1071,7 @@ static enum power_supply_property smb2_batt_props[] = {
 	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE,
+	POWER_SUPPLY_PROP_FORCE_RECHARGE,
 };
 
 static int smb2_batt_get_prop(struct power_supply *psy,
@@ -1194,6 +1195,9 @@ static int smb2_batt_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		val->intval = chg->fcc_stepper_enable;
 		break;
+	case POWER_SUPPLY_PROP_FORCE_RECHARGE:
+		val->intval = 0;
+		break;
 	default:
 		pr_err("batt power supply prop %d not supported\n", psp);
 		return -EINVAL;
@@ -1295,6 +1299,11 @@ static int smb2_batt_set_prop(struct power_supply *psy,
 		chg->die_health = val->intval;
 		power_supply_changed(chg->batt_psy);
 		break;
+	case POWER_SUPPLY_PROP_FORCE_RECHARGE:
+		vote(chg->chg_disable_votable, FORCE_RECHARGE_VOTER, true, 0);
+		msleep(50);
+		vote(chg->chg_disable_votable, FORCE_RECHARGE_VOTER, false, 0);
+		break;
 	default:
 		rc = -EINVAL;
 	}
@@ -1317,6 +1326,7 @@ static int smb2_batt_prop_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_STEP_CHARGING_ENABLED:
 	case POWER_SUPPLY_PROP_SW_JEITA_ENABLED:
 	case POWER_SUPPLY_PROP_DIE_HEALTH:
+	case POWER_SUPPLY_PROP_FORCE_RECHARGE:
 		return 1;
 	default:
 		break;
