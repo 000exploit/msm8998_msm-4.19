@@ -348,6 +348,22 @@
 			size = <0 0x1400000>;
 		}; // qseecom_mem
 
+		sp_mem: sp_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0 0x00000000 0 0xffffffff>;
+			reusable;
+			alignment = <0 0x100000>;
+			size = <0 0x800000>;
+		};
+
+		secure_display_memory: secure_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0 0x00000000 0 0xffffffff>;
+			reusable;
+			alignment = <0 0x200000>;
+			size = <0 0x5c00000>;
+		};
+
 		mdata_mem: mpss-metadata {
 			alloc-ranges = <0x0 0xa0000000 0x0 0x20000000>;
 			size = <0x0 0x4000>;
@@ -1384,6 +1400,23 @@
 				reg = <27>;
 				memory-region = <&qseecom_mem>;
 				qcom,ion-heap-type = "DMA";
+			};
+
+			spss_heap: qcom,ion-heap@13 {
+				reg = <13>;
+				memory-region = <&sp_mem>;
+				qcom,ion-heap-type = "DMA";
+			};
+
+			secure_display_heap: qcom,ion-heap@10 {
+				reg = <10>;
+				memory-region = <&secure_display_memory>;
+				qcom,ion-heap-type = "HYP_CMA";
+			};
+
+			system_secure_heap: qcom,ion-heap@9 {
+				reg = <9>;
+				qcom,ion-heap-type = "SYSTEM_SECURE";
 			};
 		};
 
