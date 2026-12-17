@@ -83,6 +83,17 @@
 		};
 	};
 
+	tri-state-key {
+		compatible = "oneplus,tri-state-key";
+		pinctrl-names = "pmx_tri_state_key_active",
+				"pmx_tri_state_key_suspend";
+		pinctrl-0 = <&tri_state_key_active>;
+		pinctrl-1 = <&tri_state_key_suspend>;
+		tristate,gpio_key1 = <&tlmm 40 0>;
+		tristate,gpio_key2 = <&tlmm 42 0>;
+		tristate,gpio_key3 = <&tlmm 26 0>;
+	};
+
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -506,6 +517,20 @@
 		function = "gpio";
 		drive-strength = <8>;
 		bias-pull-up;
+	};
+
+	tri_state_key_active: tri-state-key-active-state {
+		pins = "gpio42", "gpio26", "gpio40";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	tri_state_key_suspend: tri-state-key-suspend-state {
+		pins = "gpio42", "gpio26", "gpio40";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 };
 
