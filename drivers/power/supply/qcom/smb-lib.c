@@ -869,6 +869,16 @@ static int set_sdp_current(struct smb_charger *chg, int icl_ua)
 	u8 icl_options;
 	const struct apsd_result *apsd_result = smblib_get_apsd_result(chg);
 
+	/* Round unsupported SDP ICL requests down to the nearest step. */
+	if (icl_ua < USBIN_150MA)
+		icl_ua = USBIN_100MA;
+	else if (icl_ua < USBIN_500MA)
+		icl_ua = USBIN_150MA;
+	else if (icl_ua < USBIN_900MA)
+		icl_ua = USBIN_500MA;
+	else
+		icl_ua = USBIN_900MA;
+
 	/* power source is SDP */
 	switch (icl_ua) {
 	case USBIN_100MA:
