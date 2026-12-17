@@ -160,6 +160,7 @@ struct qca_serdev {
 	struct hci_uart	 serdev_hu;
 	struct gpio_desc *bt_en;
 	struct clk	 *susclk;
+	struct clk	 *rf_clk;
 	enum qca_btsoc_type btsoc_type;
 	struct qca_power *bt_power;
 	u32 init_speed;
@@ -502,8 +503,6 @@ static int qca_open(struct hci_uart *hu)
 	hu->priv = qca;
 
 	if (hu->serdev) {
-		serdev_device_open(hu->serdev);
-
 		qcadev = serdev_device_get_drvdata(hu->serdev);
 		if (qcadev->btsoc_type != QCA_WCN3990) {
 			gpiod_set_value_cansleep(qcadev->bt_en, 1);
@@ -617,8 +616,6 @@ static int qca_close(struct hci_uart *hu)
 			qca_power_shutdown(hu);
 		else
 			gpiod_set_value_cansleep(qcadev->bt_en, 0);
-
-		serdev_device_close(hu->serdev);
 	}
 
 	kfree_skb(qca->rx_skb);
@@ -1237,6 +1234,20 @@ static const struct qca_vreg_data qca_soc_data = {
 	.num_vregs = 4,
 };
 
+/* WCN3990 supplies wired to PM8998/PMI8998 on msm8998 boards */
+static const struct qca_vreg_data qca_soc_data_pmi8998 = {
+	.soc_type = QCA_WCN3990,
+	.vregs = (struct qca_vreg []) {
+		{ "vddio",   1352000, 1352000, 0 },
+		{ "vddxtal", 2040000, 2040000, 0 },
+		{ "vddcore", 1800000, 1800000, 0 },
+		{ "vddpa",   1304000, 1304000, 0 },
+		{ "vddldo",  3312000, 3312000, 0 },
+		{ "vddpwd",  3600000, 3600000, 0 },
+	},
+	.num_vregs = 6,
+};
+
 static void qca_power_shutdown(struct hci_uart *hu)
 {
 	struct serdev_device *serdev = hu->serdev;
@@ -1300,27 +1311,39 @@ static int qca_power_setup(struct hci_uart *hu, bool on)
 		for (i = 0; i < num_vregs; i++) {
 			ret = qca_enable_regulator(vregs[i],
 						   vreg_bulk[i].consumer);
-			if (ret)
-				break;
+			if (ret) {
+				BT_ERR("failed to enable regulator:%s",
+				       vregs[i].name);
+				goto err_disable;
+			}
 		}
 
-		if (ret) {
-			BT_ERR("failed to enable regulator:%s", vregs[i].name);
-			/* turn off regulators which are enabled */
-			for (i = i - 1; i >= 0; i--)
-				qca_disable_regulator(vregs[i],
-						      vreg_bulk[i].consumer);
-		} else {
-			qcadev->bt_power->vregs_on = true;
+		if (qcadev->rf_clk) {
+			ret = clk_prepare_enable(qcadev->rf_clk);
+			if (ret) {
+				BT_ERR("failed to enable rf clock:%d", ret);
+				i = num_vregs;
+				goto err_disable;
+			}
 		}
+
+		qcadev->bt_power->vregs_on = true;
 	} else if (!on && qcadev->bt_power->vregs_on) {
-		/* turn off regulator in reverse order */
-		i = qcadev->bt_power->vreg_data->num_vregs - 1;
-		for ( ; i >= 0; i--)
+		if (qcadev->rf_clk)
+			clk_disable_unprepare(qcadev->rf_clk);
+
+		/* turn off regulators in reverse order */
+		for (i = num_vregs - 1; i >= 0; i--)
 			qca_disable_regulator(vregs[i], vreg_bulk[i].consumer);
 
 		qcadev->bt_power->vregs_on = false;
 	}
+
+	return 0;
+
+err_disable:
+	while (--i >= 0)
+		qca_disable_regulator(vregs[i], vreg_bulk[i].consumer);
 
 	return ret;
 }
@@ -1374,6 +1397,14 @@ static int qca_serdev_probe(struct serdev_device *serdev)
 
 		qcadev->bt_power->vregs_on = false;
 
+		qcadev->rf_clk = devm_clk_get(&serdev->dev, "rf_clk2");
+		if (IS_ERR(qcadev->rf_clk)) {
+			err = PTR_ERR(qcadev->rf_clk);
+			qcadev->rf_clk = NULL;
+			if (err == -EPROBE_DEFER)
+				goto out;
+		}
+
 		device_property_read_u32(&serdev->dev, "max-speed",
 					 &qcadev->oper_speed);
 		if (!qcadev->oper_speed)
@@ -1420,9 +1451,7 @@ static void qca_serdev_remove(struct serdev_device *serdev)
 {
 	struct qca_serdev *qcadev = serdev_device_get_drvdata(serdev);
 
-	if (qcadev->btsoc_type == QCA_WCN3990)
-		qca_power_shutdown(&qcadev->serdev_hu);
-	else
+	if (qcadev->btsoc_type != QCA_WCN3990)
 		clk_disable_unprepare(qcadev->susclk);
 
 	hci_uart_unregister_device(&qcadev->serdev_hu);
@@ -1430,7 +1459,9 @@ static void qca_serdev_remove(struct serdev_device *serdev)
 
 static const struct of_device_id qca_bluetooth_of_match[] = {
 	{ .compatible = "qcom,qca6174-bt" },
-	{ .compatible = "qcom,wcn3990-bt", .data = &qca_soc_data},
+	{ .compatible = "qcom,wcn3990-bt", .data = &qca_soc_data },
+	{ .compatible = "qcom,wcn3990-bt-pmi8998",
+	  .data = &qca_soc_data_pmi8998 },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, qca_bluetooth_of_match);
