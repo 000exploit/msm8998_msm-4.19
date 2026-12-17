@@ -22,6 +22,8 @@
 #include <linux/rpmsg.h>
 #include <linux/soc/qcom/smd-rpm.h>
 
+#include <soc/qcom/rpm-notifier.h>
+
 #define RPM_REQUEST_TIMEOUT     (5 * HZ)
 
 /**
@@ -256,3 +258,26 @@ module_exit(qcom_smd_rpm_exit);
 MODULE_AUTHOR("Bjorn Andersson <bjorn.andersson@sonymobile.com>");
 MODULE_DESCRIPTION("Qualcomm SMD backed RPM driver");
 MODULE_LICENSE("GPL v2");
+
+#if !IS_ENABLED(CONFIG_MSM_RPM_SMD)
+/*
+ * qcom-mpm and lpm-levels expect the RPM sleep notifier API even when the
+ * downstream rpm-smd driver is not built.
+ */
+int msm_rpm_enter_sleep(bool print, const struct cpumask *cpumask)
+{
+	return 0;
+}
+EXPORT_SYMBOL_GPL(msm_rpm_enter_sleep);
+
+void msm_rpm_exit_sleep(void)
+{
+}
+EXPORT_SYMBOL_GPL(msm_rpm_exit_sleep);
+
+bool msm_rpm_waiting_for_ack(void)
+{
+	return false;
+}
+EXPORT_SYMBOL_GPL(msm_rpm_waiting_for_ack);
+#endif
