@@ -34,6 +34,9 @@
 #include "clk-rcg.h"
 #include "clk-debug.h"
 
+static bool msm8998_v1;
+static bool msm8998_v2;
+
 enum {
 	LMH_LITE_CLK_SRC,
 	P_XO,
@@ -223,6 +226,11 @@ enum clk_osm_trace_packet_id {
 #define PWRCL_EFUSE_MASK				0x7
 #define PERFCL_EFUSE_SHIFT				29
 #define PERFCL_EFUSE_MASK				0x7
+
+#define MSM8998V1_PWRCL_BOOT_RATE			1478400000
+#define MSM8998V1_PERFCL_BOOT_RATE			1536000000
+#define MSM8998V2_PWRCL_BOOT_RATE			1555200000
+#define MSM8998V2_PERFCL_BOOT_RATE			1728000000
 
 /* ACD registers */
 #define ACD_HW_VERSION					0x0
@@ -1080,7 +1088,8 @@ static int clk_osm_parse_dt_configs(struct platform_device *pdev)
 					   LLM_SW_OVERRIDE_CNT + i,
 					   &perfcl_clk.llm_sw_overr[i]);
 
-	if (pwrcl_clk.acd_init || perfcl_clk.acd_init) {
+	/* ACD resources are mapped later, so check the DT property itself */
+	if (of_find_property(of, "qcom,acdtd-val", NULL)) {
 		rc = of_property_read_u32_array(of, "qcom,acdtd-val",
 						array, MAX_CLUSTER_CNT);
 		if (rc) {
@@ -2258,6 +2267,89 @@ static void clk_osm_setup_fsms(struct clk_osm *c)
 	clk_osm_write_reg(c, val, OSM_PLL_SW_OVERRIDE_EN);
 }
 
+static void clk_osm_setup_osm_was(struct clk_osm *c)
+{
+	u32 cc_hyst;
+	u32 val;
+
+	if (msm8998_v2)
+		return;
+
+	val = clk_osm_read_reg(c, PDN_FSM_CTRL_REG);
+	val |= IGNORE_PLL_LOCK_MASK;
+	cc_hyst = clk_osm_read_reg(c, SPM_CC_HYSTERESIS);
+
+	if (c->secure_init) {
+		clk_osm_write_reg(c, val, SEQ_REG(47));
+		val &= ~IGNORE_PLL_LOCK_MASK;
+		clk_osm_write_reg(c, val, SEQ_REG(48));
+
+		clk_osm_write_reg(c, c->pbases[OSM_BASE] + SEQ_REG(42),
+				  SEQ_REG(40));
+		clk_osm_write_reg(c, c->pbases[OSM_BASE] + SEQ_REG(43),
+				  SEQ_REG(41));
+		clk_osm_write_reg(c, 0x1, SEQ_REG(44));
+		clk_osm_write_reg(c, 0x0, SEQ_REG(45));
+		clk_osm_write_reg(c, c->pbases[OSM_BASE] + PDN_FSM_CTRL_REG,
+				  SEQ_REG(46));
+
+		/* C2D/C3 + D2D workaround */
+		clk_osm_write_reg(c, c->pbases[OSM_BASE] + SPM_CC_HYSTERESIS,
+				  SEQ_REG(6));
+		clk_osm_write_reg(c, cc_hyst, SEQ_REG(7));
+
+		/* Droop detector PLL lock detect workaround */
+		clk_osm_write_reg(c, PLL_DD_USER_CTL_LO_ENABLE, SEQ_REG(4));
+		clk_osm_write_reg(c, PLL_DD_USER_CTL_LO_DISABLE, SEQ_REG(5));
+		clk_osm_write_reg(c, c->cluster_num == 0 ? PLL_DD_D0_USER_CTL_LO
+				  : PLL_DD_D1_USER_CTL_LO, SEQ_REG(21));
+
+		/* PLL lock detect and HMSS AHB clock workaround */
+		clk_osm_write_reg(c, 0x640, CFG_DELAY_VAL_3);
+
+		/* DxFSM workaround */
+		clk_osm_write_reg(c, c->cluster_num == 0 ? 0x17911200 :
+				  0x17811200, SEQ_REG(22));
+		clk_osm_write_reg(c, 0x80800, SEQ_REG(23));
+		clk_osm_write_reg(c, 0x179D1100, SEQ_REG(24));
+		clk_osm_write_reg(c, 0x11f, SEQ_REG(25));
+		clk_osm_write_reg(c, c->cluster_num == 0 ? 0x17912000 :
+				  0x17811290, SEQ_REG(26));
+		clk_osm_write_reg(c, c->cluster_num == 0 ? 0x17911290 :
+				  0x17811290, SEQ_REG(20));
+		clk_osm_write_reg(c, c->cluster_num == 0 ? 0x17811290 :
+				  0x17911290, SEQ_REG(32));
+		clk_osm_write_reg(c, 0x179D4020, SEQ_REG(35));
+		clk_osm_write_reg(c, 0x11f, SEQ_REG(25));
+		clk_osm_write_reg(c, 0xa, SEQ_REG(86));
+		clk_osm_write_reg(c, 0xe, SEQ_REG(87));
+		clk_osm_write_reg(c, 0x00400000, SEQ_REG(88));
+		clk_osm_write_reg(c, 0x00700000, SEQ_REG(89));
+	} else {
+		scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(47), val);
+		val &= ~IGNORE_PLL_LOCK_MASK;
+		scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(48), val);
+
+		/* C2D/C3 + D2D workaround */
+		scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(7),
+			     cc_hyst);
+
+		/* Droop detector PLL lock detect workaround */
+		scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(4),
+			     PLL_DD_USER_CTL_LO_ENABLE);
+	}
+
+	if (c->cluster_num == 0) {
+		val = readl_relaxed(c->vbases[PLL_BASE] + PLL_TEST_CTL_HI)
+			| BIT(13);
+		writel_relaxed(val, c->vbases[PLL_BASE] +
+			       PLL_TEST_CTL_HI);
+	}
+
+	/* Ensure writes complete before returning */
+	clk_osm_mb(c, OSM_BASE);
+}
+
 static void clk_osm_do_additional_setup(struct clk_osm *c,
 					struct platform_device *pdev)
 {
@@ -2324,9 +2416,15 @@ static void clk_osm_apm_vc_setup(struct clk_osm *c)
 		/* Ensure writes complete before returning */
 		clk_osm_mb(c, OSM_BASE);
 	} else {
-		if (c->apm_threshold_vc)
+		if (msm8998_v1) {
+			scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(1),
+				     c->apm_threshold_vc);
+			scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(73),
+				     0x3b | c->apm_threshold_vc << 6);
+		} else if (msm8998_v2 || c->apm_threshold_vc) {
 			clk_osm_write_reg(c, c->apm_threshold_vc,
 						  SEQ_REG1_OFFSET);
+		}
 		scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(72),
 					     c->apm_crossover_vc);
 		scm_io_write(c->pbases[OSM_BASE] + SEQ_REG(15),
@@ -2589,6 +2687,11 @@ static int debugfs_set_wdog_trace(void *data, u64 val)
 {
 	struct clk_osm *c = data;
 	int regval;
+
+	if (msm8998_v1) {
+		pr_info("wdog status registers enabled by default\n");
+		return 0;
+	}
 
 	regval = clk_osm_read_reg(c, TRACE_CTRL);
 	regval = val ? regval | TRACE_CTRL_ENABLE_WDOG_STATUS :
@@ -3135,6 +3238,13 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 		.get_cpu_cycle_counter = clk_osm_get_cpu_cycle_counter,
 	};
 
+	if (of_device_is_compatible(pdev->dev.of_node,
+				    "qcom,cpu-clock-osm-msm8998-v1"))
+		msm8998_v1 = true;
+	else if (of_device_is_compatible(pdev->dev.of_node,
+					 "qcom,cpu-clock-osm-msm8998-v2"))
+		msm8998_v2 = true;
+
 	/*
 	 * Require the RPM-XO clock and GCC-HMSS-GPLL0 clocks to be registererd
 	 * before OSM.
@@ -3179,10 +3289,19 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	if ((pwrcl_clk.secure_init || perfcl_clk.secure_init) &&
+	    msm8998_v2) {
+		dev_err(&pdev->dev, "unsupported configuration for msm8998 v2\n");
+		return -EINVAL;
+	}
+
 	if (pwrcl_clk.vbases[EFUSE_BASE]) {
 		/* Multiple speed-bins are supported */
 		pte_efuse = readl_relaxed(pwrcl_clk.vbases[EFUSE_BASE]);
-		speedbin = ((pte_efuse >> PWRCL_EFUSE_SHIFT) &
+		if (msm8998_v1 || msm8998_v2)
+			speedbin = 0;
+		else
+			speedbin = ((pte_efuse >> PWRCL_EFUSE_SHIFT) &
 						    PWRCL_EFUSE_MASK);
 		snprintf(pwrclspeedbinstr, ARRAY_SIZE(pwrclspeedbinstr),
 			 "qcom,pwrcl-speedbin%d-v%d", speedbin, pvs_ver);
@@ -3235,7 +3354,8 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	rc = clk_osm_resolve_crossover_corners(&pwrcl_clk, pdev, NULL);
+	rc = clk_osm_resolve_crossover_corners(&pwrcl_clk, pdev,
+				"qcom,pwrcl-apcs-mem-acc-threshold-voltage");
 	if (rc)
 		dev_info(&pdev->dev, "No APM crossover corner programmed\n");
 
@@ -3308,6 +3428,9 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 	if (rc)
 		pr_err("Debug IRQ not set for perfcl\n");
 
+	clk_osm_setup_osm_was(&pwrcl_clk);
+	clk_osm_setup_osm_was(&perfcl_clk);
+
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,osm-pll-setup")) {
 		clk_osm_setup_cluster_pll(&pwrcl_clk);
 		clk_osm_setup_cluster_pll(&perfcl_clk);
@@ -3346,6 +3469,16 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 	 * frequency before enabling OSM. LUT index 0 is always sourced from
 	 * this clock.
 	 */
+	/*
+	 * The fixed-factor wrapper does not propagate rate changes to its
+	 * parent, so program hmss_gpll0 directly.  The OSM clock source and
+	 * timers depend on this being at 300 MHz.
+	 */
+	rc = clk_set_rate(ext_hmss_gpll0_clk_src, init_rate);
+	if (rc) {
+		dev_err(&pdev->dev, "Unable to set hmss_gpll0 rate, rc=%d\n", rc);
+		return rc;
+	}
 	rc = clk_set_rate(sys_apcsaux_clk_gcc.hw.clk, init_rate);
 	if (rc) {
 		dev_err(&pdev->dev, "Unable to set init rate on hmss_gpll0, rc=%d\n",
@@ -3389,6 +3522,12 @@ static int clk_cpu_osm_driver_probe(struct platform_device *pdev)
 	if (is_sdm630) {
 		pwrcl_boot_rate = 1382400000;
 		perfcl_boot_rate = 1670400000;
+	} else if (msm8998_v1) {
+		pwrcl_boot_rate = MSM8998V1_PWRCL_BOOT_RATE;
+		perfcl_boot_rate = MSM8998V1_PERFCL_BOOT_RATE;
+	} else if (msm8998_v2) {
+		pwrcl_boot_rate = MSM8998V2_PWRCL_BOOT_RATE;
+		perfcl_boot_rate = MSM8998V2_PERFCL_BOOT_RATE;
 	}
 
 	/* Set final boot rate */
@@ -3429,6 +3568,8 @@ exit:
 static const struct of_device_id match_table[] = {
 	{ .compatible = "qcom,clk-cpu-osm" },
 	{ .compatible = "qcom,clk-cpu-osm-sdm630" },
+	{ .compatible = "qcom,cpu-clock-osm-msm8998-v1" },
+	{ .compatible = "qcom,cpu-clock-osm-msm8998-v2" },
 	{}
 };
 
