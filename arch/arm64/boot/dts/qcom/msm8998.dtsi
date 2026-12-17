@@ -1122,6 +1122,7 @@
 					  "pwr_event_irq";
 
 			USB3_GDSC-supply = <&gdsc_usb30>;
+			dpdm-supply = <&qusb_phy0>;
 
 			qcom,msm-bus,name = "usb3";
 			qcom,msm-bus,num-cases = <2>;

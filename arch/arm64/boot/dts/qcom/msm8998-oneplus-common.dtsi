@@ -182,10 +182,11 @@
 
 &usb3 {
 	status = "okay";
+	extcon = <&pmi8998_pdphy>;
 };
 
 &usb3_dwc3 {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
 	maximum-speed = "high-speed";
 };
 
@@ -879,7 +880,7 @@
 					   "charger_temp_max",
 					   "usbin_i",
 					   "usbin_v";
-			/* No dpdm-supply: 4.19 qusb dpdm regulator resets the gadget PHY. */
+			dpdm-supply = <&qusb_phy0>;
 			qcom,boost-threshold-ua = <100000>;
 			qcom,wipower-max-uw = <5000000>;
 			qcom,thermal-mitigation = <3000000 1500000 1000000 500000>;
