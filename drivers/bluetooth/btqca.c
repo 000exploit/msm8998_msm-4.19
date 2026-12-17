@@ -274,6 +274,10 @@ static int qca_download_firmware(struct hci_dev *hdev,
 	bt_dev_info(hdev, "QCA Downloading %s", config->fwname);
 
 	ret = request_firmware(&fw, config->fwname, &hdev->dev);
+	if (ret == -ENOENT && !strncmp(config->fwname, "qca/", 4)) {
+		/* Android firmware partitions may store these files flat. */
+		ret = request_firmware(&fw, config->fwname + 4, &hdev->dev);
+	}
 	if (ret) {
 		bt_dev_err(hdev, "QCA Failed to request file: %s (%d)",
 			   config->fwname, ret);
