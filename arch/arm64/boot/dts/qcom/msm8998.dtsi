@@ -210,6 +210,22 @@
 		clock-frequency = <19200000>;
 	}; // timer
 
+	generic_bw_opp_table: generic-bw-opp-table {
+		compatible = "operating-points-v2";
+		opp-762  { opp-hz = /bits/ 64 <762>;  };
+		opp-1144 { opp-hz = /bits/ 64 <1144>; };
+		opp-1525 { opp-hz = /bits/ 64 <1525>; };
+		opp-2288 { opp-hz = /bits/ 64 <2288>; };
+		opp-3143 { opp-hz = /bits/ 64 <3143>; };
+		opp-4173 { opp-hz = /bits/ 64 <4173>; };
+		opp-5195 { opp-hz = /bits/ 64 <5195>; };
+		opp-5859 { opp-hz = /bits/ 64 <5859>; };
+		opp-7759 { opp-hz = /bits/ 64 <7759>; };
+		opp-9887 { opp-hz = /bits/ 64 <9887>; };
+		opp-11863 { opp-hz = /bits/ 64 <11863>; };
+		opp-13763 { opp-hz = /bits/ 64 <13763>; };
+	};
+
 	reserved_memory: reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -562,6 +578,43 @@
 			status = "disabled";
 		};
 
+		slim_aud: slim@171c0000 {
+			cell-index = <1>;
+			compatible = "qcom,slim-ngd";
+			reg = <0x171c0000 0x2c000>,
+			      <0x17184000 0x32000>;
+			reg-names = "slimbus_physical",
+				    "slimbus_bam_physical";
+			interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "slimbus_irq",
+					  "slimbus_bam_irq";
+			qcom,apps-ch-pipes = <0x00001f80>;
+			qcom,ea-pc = <0x210>;
+		};
+
+		slim_qca: slim@17240000 {
+			status = "okay";
+			cell-index = <3>;
+			compatible = "qcom,slim-ngd";
+			reg = <0x17240000 0x2c000>,
+			      <0x17204000 0x26000>;
+			reg-names = "slimbus_physical",
+				    "slimbus_bam_physical";
+			interrupts = <GIC_SPI 291 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 292 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "slimbus_irq",
+					  "slimbus_bam_irq";
+
+			btfmslim_codec: wcn3990 {
+				compatible = "qcom,btfmslim_slave";
+				elemental-addr = [00 01 20 02 17 02];
+				qcom,btfm-slim-ifd = "btfmslim_slave_ifd";
+				qcom,btfm-slim-ifd-elemental-addr =
+					[00 00 20 02 17 02];
+			};
+		};
+
 		clock_gcc: qcom,gcc@100000 {
 			compatible = "qcom,gcc-msm8998";
 			reg = <0x100000 0xb0000>;
@@ -591,6 +644,27 @@
 				 <&mdss_dsi1_pll PCLK_SRC_1_CLK>,
 				 <&mdss_dsi1_pll BYTECLK_SRC_1_CLK>,
 				 <0>, <0>, <0>, <0>;
+		};
+
+		anoc2_smmu: iommu@16c0000 {
+			compatible = "qcom,smmu-v2";
+			reg = <0x16c0000 0x40000>;
+			#iommu-cells = <1>;
+
+			qcom,skip-init;
+
+			#global-interrupts = <0>;
+			interrupts =
+				<GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 374 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 375 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 377 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 378 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 462 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 463 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 464 IRQ_TYPE_LEVEL_HIGH>,
+				<GIC_SPI 465 IRQ_TYPE_LEVEL_HIGH>;
 		};
 
 		mmss_smmu: iommu@cd00000 {
@@ -1330,6 +1404,44 @@
 			qcom,qsee-reentrancy-support = <2>;
 		};
 
+		icnss: qcom,icnss@18800000 {
+			compatible = "qcom,icnss";
+			reg = <0x18800000 0x800000>,
+			      <0xb0000000 0x10000>;
+			reg-names = "membase", "smmu_iova_ipa";
+			clocks = <&clock_rpmcc RPM_SMD_RF_CLK2_PIN>;
+			clock-names = "cxo_ref_clk_pin";
+			iommus = <&anoc2_smmu 0x1900>,
+				 <&anoc2_smmu 0x1901>;
+			interrupts = <GIC_SPI 413 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 415 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 416 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 417 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 418 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 422 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 423 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 424 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,wlan-msa-memory = <0x100000>;
+			qcom,wlan-msa-fixed-region = <&wlan_msa_mem>;
+			qcom,iommu-dma-addr-pool = <0xa0000000 0x10000000>;
+			qcom,iommu-dma = "bypass";
+			qcom,iommu-faults = "stall-disable";
+			qcom,hyp_enabled;
+			status = "disabled";
+
+			qcom,smp2p_map_wlan_1_in {
+				interrupts-extended = <&smp2p_wlan_1_in 0 0>,
+						       <&smp2p_wlan_1_in 1 0>;
+				interrupt-names =
+					"qcom,smp2p-force-fatal-error",
+					"qcom,smp2p-early-crash-ind";
+			};
+		};
+
 		tsens0: tsens@10aa000 {
 			compatible = "qcom,msm8998-tsens";
 			reg = <0x010aa000 0x1000>,
@@ -1356,6 +1468,103 @@
 			#thermal-sensor-cells = <1>;
 		};
 
+		wdog: qcom,wdt@17817000 {
+			compatible = "qcom,msm-watchdog";
+			reg = <0x17817000 0x1000>;
+			reg-names = "wdt-base";
+			interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>,
+				     <GIC_SPI 4 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,bark-time = <11000>;
+			qcom,pet-time = <10000>;
+			qcom,ipi-ping;
+			qcom,wakeup-enable;
+			qcom,scandump-size = <0x40000>;
+		};
+
+		qcom_rng: qrng@793000 {
+			compatible = "qcom,msm-rng";
+			reg = <0x793000 0x1000>;
+			qcom,msm-rng-iface-clk;
+			qcom,no-qrng-config;
+			qcom,msm-bus,name = "msm-rng-noc";
+			qcom,msm-bus,num-cases = <2>;
+			qcom,msm-bus,num-paths = <1>;
+			qcom,msm-bus,vectors-KBps = <1 618 0 0>,
+						    <1 618 0 800>;
+			clocks = <&clock_gcc GCC_PRNG_AHB_CLK>;
+			clock-names = "iface_clk";
+		};
+
+		cpubw: qcom,cpubw {
+			compatible = "qcom,devbw";
+			governor = "performance";
+			qcom,src-dst-ports = <1 512>;
+			qcom,active-only;
+			operating-points-v2 = <&generic_bw_opp_table>;
+		};
+
+		bwmon: qcom,cpu-bwmon {
+			compatible = "qcom,bimc-bwmon3";
+			reg = <0x01008000 0x300>, <0x01001000 0x200>;
+			reg-names = "base", "global_base";
+			interrupts = <GIC_SPI 183 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,mport = <0>;
+			qcom,target-dev = <&cpubw>;
+		};
+
+		memlat_cpu0: qcom,memlat-cpu0 {
+			compatible = "qcom,devbw";
+			governor = "powersave";
+			qcom,src-dst-ports = <1 512>;
+			qcom,active-only;
+			operating-points-v2 = <&generic_bw_opp_table>;
+		};
+
+		memlat_cpu4: qcom,memlat-cpu4 {
+			compatible = "qcom,devbw";
+			governor = "powersave";
+			qcom,src-dst-ports = <1 512>;
+			qcom,active-only;
+			operating-points-v2 = <&generic_bw_opp_table>;
+		};
+
+		cpu0_memlat_cpugrp: qcom,cpu0-cpugrp {
+			compatible = "qcom,arm-memlat-cpugrp";
+			qcom,cpulist = <&cpu0 &cpu1 &cpu2 &cpu3>;
+
+			cpu0_ddr_latmon: qcom,cpu0-ddr-latmon {
+				compatible = "qcom,arm-memlat-mon";
+				qcom,cpulist = <&cpu0 &cpu1 &cpu2 &cpu3>;
+				qcom,target-dev = <&memlat_cpu0>;
+				qcom,cachemiss-ev = <0x17>;
+				qcom,core-dev-table =
+					<  300000 1525 >,
+					<  499200 3143 >,
+					< 1113600 4173 >,
+					< 1881600 5859 >;
+			};
+		};
+
+		cpu4_memlat_cpugrp: qcom,cpu4-cpugrp {
+			compatible = "qcom,arm-memlat-cpugrp";
+			qcom,cpulist = <&cpu4 &cpu5 &cpu6 &cpu7>;
+
+			cpu4_ddr_latmon: qcom,cpu4-ddr-latmon {
+				compatible = "qcom,arm-memlat-mon";
+				qcom,cpulist = <&cpu4 &cpu5 &cpu6 &cpu7>;
+				qcom,target-dev = <&memlat_cpu4>;
+				qcom,cachemiss-ev = <0x17>;
+				qcom,core-dev-table =
+					<  300000  1525 >,
+					<  480000  3143 >,
+					<  900000  4173 >,
+					< 1017000  7759 >,
+					< 1296000  9887 >,
+					< 1555000 11863 >,
+					< 1804000 13763 >;
+			};
+		};
+
 	}; // soc
 
 	firmware {
@@ -1369,6 +1578,32 @@
 		memory-region = <&smem_mem>;
 		hwlocks = <&tcsr_mutex 3>;
 	}; // smem
+
+	qcom,smp2p-modem {
+		compatible = "qcom,smp2p";
+		qcom,smem = <435>, <428>;
+		interrupts = <GIC_SPI 451 IRQ_TYPE_EDGE_RISING>;
+		mboxes = <&apcs_glb 14>;
+		qcom,local-pid = <0>;
+		qcom,remote-pid = <1>;
+
+		modem_smp2p_out: master-kernel {
+			qcom,entry-name = "master-kernel";
+			#qcom,smem-state-cells = <1>;
+		};
+
+		modem_smp2p_in: slave-kernel {
+			qcom,entry-name = "slave-kernel";
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		smp2p_wlan_1_in: qcom,smp2p-wlan-1-in {
+			qcom,entry-name = "wlan";
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+	};
 
 	qcom,sps {
 		compatible = "qcom,msm-sps-4k";
