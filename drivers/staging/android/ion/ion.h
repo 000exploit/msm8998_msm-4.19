@@ -493,6 +493,12 @@ int ion_walk_heaps(int heap_id, enum ion_heap_type type, void *data,
 
 long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
 
+int ion_client_open(struct inode *inode, struct file *file);
+int ion_client_release(struct inode *inode, struct file *file);
+
+struct dma_buf *ion_alloc_dmabuf(size_t len, unsigned int heap_id_mask,
+				 unsigned int flags);
+
 int ion_query_heaps(struct ion_heap_query *query);
 
 static __always_inline int get_pool_fillmark(struct ion_page_pool *pool)

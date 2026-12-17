@@ -1193,6 +1193,8 @@ out:
 
 static const struct file_operations ion_fops = {
 	.owner          = THIS_MODULE,
+	.open		= ion_client_open,
+	.release	= ion_client_release,
 	.unlocked_ioctl = ion_ioctl,
 #ifdef CONFIG_COMPAT
 	.compat_ioctl	= ion_ioctl,

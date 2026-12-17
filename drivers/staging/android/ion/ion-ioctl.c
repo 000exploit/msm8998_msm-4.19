@@ -6,6 +6,10 @@
 #include <linux/kernel.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/idr.h>
+#include <linux/mutex.h>
+#include <linux/slab.h>
+#include <linux/syscalls.h>
 #include <linux/uaccess.h>
 
 #include "ion.h"
@@ -16,6 +20,214 @@ union ion_ioctl_arg {
 	struct ion_heap_query query;
 	struct ion_prefetch_data prefetch_data;
 };
+
+struct ion_legacy_allocation_data {
+	__u64 len;
+	__u64 align;
+	__u32 heap_id_mask;
+	__u32 flags;
+	__u32 handle;
+};
+
+struct ion_legacy_fd_data {
+	__u32 handle;
+	__s32 fd;
+};
+
+struct ion_legacy_handle_data {
+	__u32 handle;
+};
+
+#define ION_LEGACY_IOC_ALLOC \
+	_IOWR(ION_IOC_MAGIC, 0, struct ion_legacy_allocation_data)
+#define ION_LEGACY_IOC_FREE \
+	_IOWR(ION_IOC_MAGIC, 1, struct ion_legacy_handle_data)
+#define ION_LEGACY_IOC_MAP \
+	_IOWR(ION_IOC_MAGIC, 2, struct ion_legacy_fd_data)
+#define ION_LEGACY_IOC_SHARE \
+	_IOWR(ION_IOC_MAGIC, 4, struct ion_legacy_fd_data)
+#define ION_LEGACY_IOC_IMPORT \
+	_IOWR(ION_IOC_MAGIC, 5, struct ion_legacy_fd_data)
+#define ION_LEGACY_IOC_SYNC \
+	_IOWR(ION_IOC_MAGIC, 7, struct ion_legacy_fd_data)
+
+struct ion_legacy_client {
+	struct mutex lock;
+	struct idr handles;
+};
+
+int ion_client_open(struct inode *inode, struct file *file)
+{
+	struct ion_legacy_client *client;
+
+	client = kzalloc(sizeof(*client), GFP_KERNEL);
+	if (!client)
+		return -ENOMEM;
+
+	mutex_init(&client->lock);
+	idr_init(&client->handles);
+	file->private_data = client;
+	return 0;
+}
+
+int ion_client_release(struct inode *inode, struct file *file)
+{
+	struct ion_legacy_client *client = file->private_data;
+	struct dma_buf *dmabuf;
+	int id;
+
+	if (!client)
+		return 0;
+
+	idr_for_each_entry(&client->handles, dmabuf, id)
+		dma_buf_put(dmabuf);
+	idr_destroy(&client->handles);
+	kfree(client);
+	return 0;
+}
+
+static int ion_legacy_add_handle(struct ion_legacy_client *client,
+				 struct dma_buf *dmabuf, __u32 *handle)
+{
+	int id;
+
+	mutex_lock(&client->lock);
+	id = idr_alloc(&client->handles, dmabuf, 1, 0, GFP_KERNEL);
+	mutex_unlock(&client->lock);
+	if (id < 0)
+		return id;
+
+	*handle = id;
+	return 0;
+}
+
+static void ion_legacy_remove_handle(struct ion_legacy_client *client,
+				     __u32 handle)
+{
+	mutex_lock(&client->lock);
+	idr_remove(&client->handles, handle);
+	mutex_unlock(&client->lock);
+}
+
+static long ion_legacy_ioctl(struct file *filp, unsigned int cmd,
+			     unsigned long arg)
+{
+	struct ion_legacy_client *client = filp->private_data;
+	struct ion_legacy_allocation_data alloc;
+	struct ion_legacy_handle_data handle_data;
+	struct ion_legacy_fd_data fd_data;
+	struct dma_buf *dmabuf;
+	int ret, fd;
+
+	if (!client)
+		return -EINVAL;
+
+	switch (cmd) {
+	case ION_LEGACY_IOC_ALLOC:
+		if (copy_from_user(&alloc, (void __user *)arg, sizeof(alloc)))
+			return -EFAULT;
+
+		dmabuf = ion_alloc_dmabuf(alloc.len, alloc.heap_id_mask,
+					  alloc.flags);
+		if (IS_ERR(dmabuf))
+			return PTR_ERR(dmabuf);
+
+		ret = ion_legacy_add_handle(client, dmabuf, &alloc.handle);
+		if (ret) {
+			dma_buf_put(dmabuf);
+			return ret;
+		}
+
+		if (copy_to_user((void __user *)arg, &alloc, sizeof(alloc))) {
+			ion_legacy_remove_handle(client, alloc.handle);
+			dma_buf_put(dmabuf);
+			return -EFAULT;
+		}
+		return 0;
+
+	case ION_LEGACY_IOC_FREE:
+		if (copy_from_user(&handle_data, (void __user *)arg,
+				   sizeof(handle_data)))
+			return -EFAULT;
+
+		mutex_lock(&client->lock);
+		dmabuf = idr_remove(&client->handles, handle_data.handle);
+		mutex_unlock(&client->lock);
+		if (!dmabuf)
+			return -EINVAL;
+
+		dma_buf_put(dmabuf);
+		return 0;
+
+	case ION_LEGACY_IOC_MAP:
+	case ION_LEGACY_IOC_SHARE:
+		if (copy_from_user(&fd_data, (void __user *)arg, sizeof(fd_data)))
+			return -EFAULT;
+
+		mutex_lock(&client->lock);
+		dmabuf = idr_find(&client->handles, fd_data.handle);
+		if (dmabuf)
+			get_dma_buf(dmabuf);
+		mutex_unlock(&client->lock);
+		if (!dmabuf)
+			return -EINVAL;
+
+		fd = dma_buf_fd(dmabuf, O_CLOEXEC);
+		if (fd < 0) {
+			dma_buf_put(dmabuf);
+			return fd;
+		}
+
+		fd_data.fd = fd;
+		if (copy_to_user((void __user *)arg, &fd_data, sizeof(fd_data))) {
+			ksys_close(fd);
+			return -EFAULT;
+		}
+		return 0;
+
+	case ION_LEGACY_IOC_IMPORT:
+		if (copy_from_user(&fd_data, (void __user *)arg, sizeof(fd_data)))
+			return -EFAULT;
+
+		dmabuf = dma_buf_get(fd_data.fd);
+		if (IS_ERR(dmabuf))
+			return PTR_ERR(dmabuf);
+
+		ret = ion_legacy_add_handle(client, dmabuf, &fd_data.handle);
+		if (ret) {
+			dma_buf_put(dmabuf);
+			return ret;
+		}
+
+		if (copy_to_user((void __user *)arg, &fd_data, sizeof(fd_data))) {
+			ion_legacy_remove_handle(client, fd_data.handle);
+			dma_buf_put(dmabuf);
+			return -EFAULT;
+		}
+		return 0;
+
+	case ION_LEGACY_IOC_SYNC:
+		return 0;
+
+	default:
+		return -ENOTTY;
+	}
+}
+
+static bool ion_legacy_cmd(unsigned int cmd)
+{
+	switch (cmd) {
+	case ION_LEGACY_IOC_ALLOC:
+	case ION_LEGACY_IOC_FREE:
+	case ION_LEGACY_IOC_MAP:
+	case ION_LEGACY_IOC_SHARE:
+	case ION_LEGACY_IOC_IMPORT:
+	case ION_LEGACY_IOC_SYNC:
+		return true;
+	default:
+		return false;
+	}
+}
 
 static int validate_ioctl_arg(unsigned int cmd, union ion_ioctl_arg *arg)
 {
@@ -47,6 +259,9 @@ long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	int ret = 0;
 	unsigned int dir;
 	union ion_ioctl_arg data;
+
+	if (ion_legacy_cmd(cmd))
+		return ion_legacy_ioctl(filp, cmd, arg);
 
 	dir = ion_ioctl_dir(cmd);
 
