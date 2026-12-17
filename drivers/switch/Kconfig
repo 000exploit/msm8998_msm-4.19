@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config SWITCH
+	tristate "Switch class support"
+	help
+	  Say Y here to enable the Android switch class, exposing switch
+	  state to userspace via sysfs and uevents.
