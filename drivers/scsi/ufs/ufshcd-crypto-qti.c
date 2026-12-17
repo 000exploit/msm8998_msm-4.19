@@ -14,6 +14,7 @@
  */
 
 #include <crypto/algapi.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/crypto-qti-common.h>
 #if IS_ENABLED(CONFIG_CRYPTO_DEV_QCOM_ICE)
@@ -26,6 +27,11 @@
 #define MAXIMUM_DUN_SIZE 65536
 
 #define NUM_KEYSLOTS(hba) (hba->crypto_capabilities.config_count + 1)
+
+static unsigned int ufshcd_crypto_qti_slot_offset(void)
+{
+	return of_machine_is_compatible("qcom,msm8998") ? 2 : 0;
+}
 
 static struct ufs_hba_crypto_variant_ops ufshcd_crypto_qti_variant_ops = {
 	.hba_init_crypto = ufshcd_crypto_qti_init_crypto,
@@ -238,7 +244,9 @@ static int ufshcd_hba_init_crypto_qti_spec(struct ufs_hba *hba,
 			hba->crypto_cap_array[cap_idx].sdus_mask * 512;
 	}
 
-	hba->ksm = keyslot_manager_create(hba->dev, ufshcd_num_keyslots(hba),
+	hba->ksm = keyslot_manager_create(hba->dev,
+					  ufshcd_num_keyslots(hba) -
+					  ufshcd_crypto_qti_slot_offset(),
 					  ksm_ops,
 					  BLK_CRYPTO_FEATURE_STANDARD_KEYS |
 					  BLK_CRYPTO_FEATURE_WRAPPED_KEYS,
@@ -339,7 +347,8 @@ int ufshcd_crypto_qti_prep_lrbp_crypto(struct ufs_hba *hba,
 		return -EINVAL;
 
 	lrbp->crypto_enable = true;
-	lrbp->crypto_key_slot = bc->bc_keyslot;
+	lrbp->crypto_key_slot = bc->bc_keyslot +
+				ufshcd_crypto_qti_slot_offset();
 	if (bc->is_ext4) {
 		lrbp->data_unit_num = (u64)cmd->request->bio->bi_iter.bi_sector;
 		lrbp->data_unit_num >>= 3;

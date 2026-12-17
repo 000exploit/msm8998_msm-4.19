@@ -14,7 +14,9 @@
  */
 
 #include <linux/module.h>
+#include <linux/of.h>
 #include <asm/cacheflush.h>
+#include <crypto/ice.h>
 #include <soc/qcom/scm.h>
 #include <soc/qcom/qtee_shmbridge.h>
 #include <linux/crypto-qti-common.h>
@@ -22,6 +24,55 @@
 #include "crypto-qti-tz.h"
 
 unsigned int storage_type = SDCC_CE;
+
+static bool crypto_qti_legacy_tz(void)
+{
+	return of_machine_is_compatible("qcom,msm8998");
+}
+
+static int crypto_qti_program_key_legacy(const struct blk_crypto_key *key,
+					 unsigned int slot)
+{
+	struct scm_desc desc = {0};
+	struct qtee_shm shm;
+	int i, err;
+
+	if (key->is_hw_wrapped || key->size != 64)
+		return -EINVAL;
+
+	err = qtee_shmbridge_allocate_shm(key->size, &shm);
+	if (err)
+		return -ENOMEM;
+
+	memcpy(shm.vaddr, key->raw, key->size);
+	for (i = 0; i < key->size / sizeof(u32); i++)
+		__cpu_to_be32s((u32 *)shm.vaddr + i);
+	dmac_flush_range(shm.vaddr, shm.vaddr + key->size);
+
+	qcom_ice_setup_ice_hw("ufs", true);
+
+	desc.arginfo = TZ_SYSCALL_CREATE_PARAM_ID_5(
+		TZ_SYSCALL_PARAM_TYPE_VAL,
+		TZ_SYSCALL_PARAM_TYPE_BUF_RW,
+		TZ_SYSCALL_PARAM_TYPE_VAL,
+		TZ_SYSCALL_PARAM_TYPE_BUF_RW,
+		TZ_SYSCALL_PARAM_TYPE_VAL);
+	desc.args[0] = slot + 2;
+	desc.args[1] = shm.paddr;
+	desc.args[2] = 32;
+	desc.args[3] = shm.paddr + 32;
+	desc.args[4] = 32;
+
+	err = scm_call2_noretry(TZ_SYSCALL_CREATE_SMC_ID(TZ_OWNER_SIP,
+			TZ_SVC_ES, 0x2), &desc);
+	if (err)
+		pr_err("%s: SCM call Error: 0x%x slot %u\n",
+		       __func__, err, slot);
+
+	qcom_ice_setup_ice_hw("ufs", false);
+	qtee_shmbridge_free_shm(&shm);
+	return err;
+}
 
 int crypto_qti_program_key(struct crypto_vops_qti_entry *ice_entry,
 			   const struct blk_crypto_key *key,
@@ -38,6 +89,9 @@ int crypto_qti_program_key(struct crypto_vops_qti_entry *ice_entry,
 		u8 bytes[BLK_CRYPTO_MAX_WRAPPED_KEY_SIZE];
 		u32 words[BLK_CRYPTO_MAX_WRAPPED_KEY_SIZE / sizeof(u32)];
 	} key_new;
+
+	if (crypto_qti_legacy_tz())
+		return crypto_qti_program_key_legacy(key, slot);
 
 	err = qtee_shmbridge_allocate_shm(key->size, &shm);
 	if (err)
@@ -80,6 +134,20 @@ int crypto_qti_invalidate_key(
 	int err = 0;
 	uint32_t smc_id = 0;
 	struct scm_desc desc = {0};
+
+	if (crypto_qti_legacy_tz()) {
+		qcom_ice_setup_ice_hw("ufs", true);
+		desc.arginfo = TZ_SYSCALL_CREATE_PARAM_ID_1(
+			TZ_SYSCALL_PARAM_TYPE_VAL);
+		desc.args[0] = slot + 2;
+		err = scm_call2_noretry(TZ_SYSCALL_CREATE_SMC_ID(TZ_OWNER_SIP,
+				TZ_SVC_ES, 0x3), &desc);
+		if (err)
+			pr_err("%s: SCM call Error: 0x%x slot %u\n",
+			       __func__, err, slot);
+		qcom_ice_setup_ice_hw("ufs", false);
+		return err;
+	}
 
 	smc_id = TZ_ES_INVALIDATE_ICE_KEY_CE_TYPE_ID;
 
