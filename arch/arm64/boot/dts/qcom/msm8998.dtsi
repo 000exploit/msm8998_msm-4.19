@@ -15,7 +15,7 @@
 	model = "Qualcomm Technologies, Inc. MSM 8998";
 	compatible = "qcom,msm8998";
 	qcom,msm-id = <292 0x0>;
-	interrupt-parent = <&intc>;
+	interrupt-parent = <&wakegic>;
 
 	#address-cells = <2>;
 	#size-cells = <2>;
@@ -313,10 +313,10 @@
 		ramoops_mem: ramoops@ac000000 {
 			compatible = "ramoops";
 			reg = <0 0xac000000 0 0x00200000>;
-			record-size = <0x10000>;
-			console-size = <0x60000>;
-			ftrace-size = <0x10000>;
-			pmsg-size = <0x20000>;
+			record-size = <0x2000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x2000>;
+			pmsg-size = <0x40000>;
 			no-map;
 		};
 		param_mem: param_mem@ac200000 {
@@ -398,6 +398,7 @@
 			#size-cells = <1>;
 			ranges;
 			interrupt-controller;
+			interrupt-parent = <&intc>;
 			#redistributor-regions = <1>;
 			redistributor-stride = <0x0 0x20000>;
 			interrupts = <1 9 4>;
@@ -409,6 +410,65 @@
 			      <0x1fd3000 0x4>;
 			reg-names = "pshold-base", "tcsr-boot-misc-detect";
 		}; // restart
+
+		timer_mem: timer@17920000 {
+			compatible = "arm,armv7-timer-mem";
+			reg = <0x17920000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges;
+			clock-frequency = <19200000>;
+
+			frame@17921000 {
+				frame-number = <0>;
+				interrupts = <GIC_SPI 8 IRQ_TYPE_LEVEL_HIGH>,
+					     <GIC_SPI 7 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17921000 0x1000>,
+				      <0x17922000 0x1000>;
+			};
+
+			frame@17923000 {
+				frame-number = <1>;
+				interrupts = <GIC_SPI 9 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17923000 0x1000>;
+				status = "disabled";
+			};
+
+			frame@17924000 {
+				frame-number = <2>;
+				interrupts = <GIC_SPI 10 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17924000 0x1000>;
+				status = "disabled";
+			};
+
+			frame@17925000 {
+				frame-number = <3>;
+				interrupts = <GIC_SPI 11 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17925000 0x1000>;
+				status = "disabled";
+			};
+
+			frame@17926000 {
+				frame-number = <4>;
+				interrupts = <GIC_SPI 12 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17926000 0x1000>;
+				status = "disabled";
+			};
+
+			frame@17927000 {
+				frame-number = <5>;
+				interrupts = <GIC_SPI 13 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17927000 0x1000>;
+				status = "disabled";
+			};
+
+			frame@17928000 {
+				frame-number = <6>;
+				interrupts = <GIC_SPI 14 IRQ_TYPE_LEVEL_HIGH>;
+				reg = <0x17928000 0x1000>;
+				status = "disabled";
+			};
+		}; // timer_mem
 
 		qcom,msm-imem@146bf000 {
 			compatible = "qcom,msm-imem";
@@ -757,6 +817,73 @@
 			#gpio-cells = <2>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
+			wakeup-parent = <&wakegpio>;
+			irqdomain-map = <1 0 &wakegpio 3 0>,
+					<5 0 &wakegpio 4 0>,
+					<9 0 &wakegpio 5 0>,
+					<11 0 &wakegpio 6 0>,
+					<66 0 &wakegpio 7 0>,
+					<22 0 &wakegpio 8 0>,
+					<24 0 &wakegpio 9 0>,
+					<26 0 &wakegpio 10 0>,
+					<34 0 &wakegpio 11 0>,
+					<36 0 &wakegpio 12 0>,
+					<37 0 &wakegpio 13 0>,
+					<38 0 &wakegpio 14 0>,
+					<40 0 &wakegpio 15 0>,
+					<42 0 &wakegpio 16 0>,
+					<46 0 &wakegpio 17 0>,
+					<50 0 &wakegpio 18 0>,
+					<53 0 &wakegpio 19 0>,
+					<54 0 &wakegpio 20 0>,
+					<56 0 &wakegpio 21 0>,
+					<57 0 &wakegpio 22 0>,
+					<58 0 &wakegpio 23 0>,
+					<59 0 &wakegpio 24 0>,
+					<60 0 &wakegpio 25 0>,
+					<61 0 &wakegpio 26 0>,
+					<62 0 &wakegpio 27 0>,
+					<63 0 &wakegpio 28 0>,
+					<64 0 &wakegpio 29 0>,
+					<71 0 &wakegpio 30 0>,
+					<73 0 &wakegpio 31 0>,
+					<77 0 &wakegpio 32 0>,
+					<78 0 &wakegpio 33 0>,
+					<79 0 &wakegpio 34 0>,
+					<80 0 &wakegpio 35 0>,
+					<82 0 &wakegpio 36 0>,
+					<86 0 &wakegpio 37 0>,
+					<91 0 &wakegpio 38 0>,
+					<92 0 &wakegpio 39 0>,
+					<95 0 &wakegpio 40 0>,
+					<97 0 &wakegpio 41 0>,
+					<101 0 &wakegpio 42 0>,
+					<104 0 &wakegpio 43 0>,
+					<106 0 &wakegpio 44 0>,
+					<108 0 &wakegpio 45 0>,
+					<112 0 &wakegpio 46 0>,
+					<113 0 &wakegpio 47 0>,
+					<110 0 &wakegpio 48 0>,
+					<127 0 &wakegpio 50 0>,
+					<115 0 &wakegpio 51 0>,
+					<116 0 &wakegpio 54 0>,
+					<117 0 &wakegpio 55 0>,
+					<118 0 &wakegpio 56 0>,
+					<119 0 &wakegpio 57 0>,
+					<120 0 &wakegpio 58 0>,
+					<121 0 &wakegpio 59 0>,
+					<122 0 &wakegpio 60 0>,
+					<123 0 &wakegpio 61 0>,
+					<124 0 &wakegpio 62 0>,
+					<125 0 &wakegpio 63 0>,
+					<126 0 &wakegpio 64 0>,
+					<129 0 &wakegpio 65 0>,
+					<131 0 &wakegpio 66 0>,
+					<132 0 &wakegpio 67 0>,
+					<133 0 &wakegpio 68 0>,
+					<145 0 &wakegpio 69 0>;
+			irqdomain-map-pass-thru = <0 0xff>;
+			irqdomain-map-mask = <0xff 0>;
 
 			sdc2_on: sdc2-on-state {
 				clk-pins {
@@ -1598,6 +1725,24 @@
 			};
 		};
 
+		wakegic: wake-gic {
+			compatible = "qcom,mpm-gic-msm8998", "qcom,mpm-gic";
+			interrupts-extended = <&wakegic GIC_SPI 171 IRQ_TYPE_EDGE_RISING>;
+			reg = <0x7781b8 0x1000>, /* MSM_RPM_MPM_BASE */
+			      <0x17911008 0x4>;  /* MSM_APCS_GCC_BASE */
+			reg-names = "vmpm", "ipc";
+			qcom,num-mpm-irqs = <96>;
+			interrupt-controller;
+			interrupt-parent = <&intc>;
+			#interrupt-cells = <3>;
+		};
+
+		wakegpio: wake-gpio {
+			compatible = "qcom,mpm-gpio";
+			interrupt-controller;
+			interrupt-parent = <&intc>;
+			#interrupt-cells = <2>;
+		};
 	}; // soc
 
 	firmware {

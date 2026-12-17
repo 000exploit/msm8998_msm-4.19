@@ -1017,3 +1017,221 @@
 		qcom,no-cooling-device-register;
 	};
 };
+
+&soc {
+	qcom,lpm-levels {
+		compatible = "qcom,lpm-levels";
+		qcom,use-psci;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		qcom,pm-cluster@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			label = "system";
+			qcom,spm-device-names = "cci";
+			qcom,psci-mode-shift = <8>;
+			qcom,psci-mode-mask = <0xf>;
+
+			qcom,pm-cluster-level@0 {
+				reg = <0>;
+				label = "system-wfi";
+				qcom,psci-mode = <0x0>;
+				qcom,entry-latency-us = <0>;
+				qcom,exit-latency-us = <100>;
+				qcom,min-residency-us = <120>;
+			};
+
+			qcom,pm-cluster-level@1 {
+				reg = <1>;
+				label = "system-pc";
+				qcom,psci-mode = <0x3>;
+				qcom,entry-latency-us = <0>;
+				qcom,exit-latency-us = <5534>;
+				qcom,min-residency-us = <16744>;
+				qcom,min-child-idx = <3>;
+				qcom,is-reset;
+				qcom,notify-rpm;
+			};
+
+			qcom,pm-cluster@0 {
+				reg = <0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				label = "pwr";
+				qcom,spm-device-names = "l2";
+				qcom,cpu = <&cpu0 &cpu1 &cpu2 &cpu3>;
+				qcom,psci-mode-shift = <4>;
+				qcom,psci-mode-mask = <0xf>;
+
+				qcom,pm-cluster-level@0 {
+					reg = <0>;
+					label = "pwr-l2-wfi";
+					qcom,psci-mode = <0x1>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <51>;
+					qcom,min-residency-us = <99>;
+				};
+
+				qcom,pm-cluster-level@1 {
+					reg = <1>;
+					label = "pwr-l2-dynret";
+					qcom,psci-mode = <0x2>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <659>;
+					qcom,min-residency-us = <976>;
+					qcom,min-child-idx = <1>;
+				};
+
+				qcom,pm-cluster-level@2 {
+					reg = <2>;
+					label = "pwr-l2-ret";
+					qcom,psci-mode = <0x3>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <743>;
+					qcom,min-residency-us = <1312>;
+					qcom,min-child-idx = <2>;
+				};
+
+				qcom,pm-cluster-level@3 {
+					reg = <3>;
+					label = "pwr-l2-pc";
+					qcom,psci-mode = <0x4>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <4562>;
+					qcom,min-residency-us = <5376>;
+					qcom,min-child-idx = <2>;
+					qcom,is-reset;
+				};
+
+				qcom,pm-cpu {
+					#address-cells = <1>;
+					#size-cells = <0>;
+					qcom,cpu = <&cpu0 &cpu1 &cpu2 &cpu3>;
+					qcom,psci-mode-shift = <0>;
+					qcom,psci-mode-mask = <0xf>;
+					qcom,disable-ipi-prediction;
+
+					qcom,pm-cpu-level@0 {
+						reg = <0>;
+						label = "wfi";
+						qcom,psci-cpu-mode = <0x1>;
+						qcom,entry-latency-us = <0>;
+						qcom,exit-latency-us = <43>;
+						qcom,min-residency-us = <83>;
+					};
+
+					qcom,pm-cpu-level@1 {
+						reg = <1>;
+						label = "ret";
+						qcom,psci-cpu-mode = <0x2>;
+						qcom,entry-latency-us = <0>;
+						qcom,exit-latency-us = <86>;
+						qcom,min-residency-us = <167>;
+					};
+
+					qcom,pm-cpu-level@2 {
+						reg = <2>;
+						label = "pc";
+						qcom,psci-cpu-mode = <0x3>;
+						qcom,entry-latency-us = <0>;
+						qcom,exit-latency-us = <612>;
+						qcom,min-residency-us = <885>;
+						qcom,is-reset;
+						qcom,use-broadcast-timer;
+					};
+				};
+			};
+
+			qcom,pm-cluster@1 {
+				reg = <1>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				label = "perf";
+				qcom,spm-device-names = "l2";
+				qcom,cpu = <&cpu4 &cpu5 &cpu6 &cpu7>;
+				qcom,psci-mode-shift = <4>;
+				qcom,psci-mode-mask = <0xf>;
+
+				qcom,pm-cluster-level@0 {
+					reg = <0>;
+					label = "perf-l2-wfi";
+					qcom,psci-mode = <0x1>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <51>;
+					qcom,min-residency-us = <99>;
+				};
+
+				qcom,pm-cluster-level@1 {
+					reg = <1>;
+					label = "perf-l2-dynret";
+					qcom,psci-mode = <0x2>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <529>;
+					qcom,min-residency-us = <871>;
+					qcom,min-child-idx = <1>;
+				};
+
+				qcom,pm-cluster-level@2 {
+					reg = <2>;
+					label = "perf-l2-ret";
+					qcom,psci-mode = <0x3>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <605>;
+					qcom,min-residency-us = <1025>;
+					qcom,min-child-idx = <2>;
+				};
+
+				qcom,pm-cluster-level@3 {
+					reg = <3>;
+					label = "perf-l2-pc";
+					qcom,psci-mode = <0x4>;
+					qcom,entry-latency-us = <0>;
+					qcom,exit-latency-us = <2027>;
+					qcom,min-residency-us = <2751>;
+					qcom,min-child-idx = <2>;
+					qcom,is-reset;
+				};
+
+				qcom,pm-cpu {
+					#address-cells = <1>;
+					#size-cells = <0>;
+					qcom,cpu = <&cpu4 &cpu5 &cpu6 &cpu7>;
+					qcom,psci-mode-shift = <0>;
+					qcom,psci-mode-mask = <0xf>;
+					qcom,disable-ipi-prediction;
+
+					qcom,pm-cpu-level@0 {
+						reg = <0>;
+						label = "wfi";
+						qcom,psci-cpu-mode = <0x1>;
+						qcom,entry-latency-us = <0>;
+						qcom,exit-latency-us = <43>;
+						qcom,min-residency-us = <86>;
+					};
+
+					qcom,pm-cpu-level@1 {
+						reg = <1>;
+						label = "ret";
+						qcom,psci-cpu-mode = <0x2>;
+						qcom,entry-latency-us = <0>;
+						qcom,exit-latency-us = <82>;
+						qcom,min-residency-us = <161>;
+					};
+
+					qcom,pm-cpu-level@2 {
+						reg = <2>;
+						label = "pc";
+						qcom,psci-cpu-mode = <0x3>;
+						qcom,entry-latency-us = <0>;
+						qcom,exit-latency-us = <525>;
+						qcom,min-residency-us = <861>;
+						qcom,is-reset;
+						qcom,use-broadcast-timer;
+					};
+				};
+			};
+		};
+	};
+};
