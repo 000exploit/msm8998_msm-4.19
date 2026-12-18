@@ -156,6 +156,7 @@ struct af_alg_ctx {
 	bool more;
 	bool merge;
 	bool enc;
+	bool write;
 
 	unsigned int len;
 };
