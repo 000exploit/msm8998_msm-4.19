@@ -2576,6 +2576,14 @@ static int ath10k_core_probe_fw(struct ath10k *ar)
 		goto err_power_down;
 	}
 
+	/*
+	 * WCN3990 firmware supports management frame protection, but the
+	 * firmware-5.bin metadata does not advertise the feature bit.
+	 */
+	if (ar->hw_rev == ATH10K_HW_WCN3990)
+		__set_bit(ATH10K_FW_FEATURE_MFP_SUPPORT,
+			  ar->normal_mode_fw.fw_file.fw_features);
+
 	BUILD_BUG_ON(sizeof(ar->hw->wiphy->fw_version) !=
 		     sizeof(ar->normal_mode_fw.fw_file.fw_version));
 	memcpy(ar->hw->wiphy->fw_version, ar->normal_mode_fw.fw_file.fw_version,
