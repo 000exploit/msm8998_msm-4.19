@@ -200,6 +200,29 @@
 		};
 	}; // rpm-glink
 
+	qcom,glink {
+		compatible = "qcom,glink";
+
+		glink_modem: modem {
+			qcom,remote-pid = <1>;
+			transport = "smem";
+			mboxes = <&apcs_glb 15>;
+			mbox-names = "mpss_smem";
+			interrupts = <GIC_SPI 452 IRQ_TYPE_EDGE_RISING>;
+
+			label = "modem";
+			qcom,glink-label = "mpss";
+
+			qcom,modem_qrtr {
+				qcom,glink-channels = "IPCRTR";
+				qcom,low-latency;
+				qcom,intents = <0x800  5
+						0x2000 3
+						0x4400 2>;
+			};
+		};
+	}; // qcom,glink
+
 	timer {
 		compatible = "arm,armv8-timer";
 		// TODO: add these interrupts to the header file
@@ -271,6 +294,7 @@
 		};
 
 		mpss_mem: memory@8cc00000 {
+			compatible = "removed-dma-pool";
 			reg = <0x0 0x8cc00000 0x0 0x7000000>;
 			no-map;
 		};
@@ -281,6 +305,7 @@
 		};
 
 		mba_mem: memory@94100000 {
+			compatible = "removed-dma-pool";
 			reg = <0x0 0x94100000 0x0 0x200000>;
 			no-map;
 		};
@@ -1743,6 +1768,13 @@
 			interrupt-controller;
 			interrupt-parent = <&intc>;
 			#interrupt-cells = <2>;
+		};
+
+		qcom,rmtfs_sharedmem@0 {
+			compatible = "qcom,sharedmem-uio";
+			reg = <0x0 0x00200000>;
+			reg-names = "rmtfs";
+			qcom,client-id = <0x00000001>;
 		};
 	}; // soc
 
