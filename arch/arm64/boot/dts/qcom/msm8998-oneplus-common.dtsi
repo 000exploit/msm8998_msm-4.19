@@ -596,6 +596,34 @@
 		bias-disable;
 		input-enable;
 	};
+
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio92";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-up;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio92";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-up;
+	};
+
+	nfc_enable_active: nfc-enable-active-state {
+		pins = "gpio12", "gpio116";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-up;
+	};
+
+	nfc_enable_suspend: nfc-enable-suspend-state {
+		pins = "gpio12", "gpio116";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-disable;
+	};
 };
 
 &blsp1_i2c5 {
@@ -1570,10 +1598,36 @@
 
 &blsp1_i2c6 {
 	status = "okay";
+
+	pn5xx@28 {
+		compatible = "nxp,pn544";
+		reg = <0x28>;
+		nxp,pn544-irq = <&tlmm 92 0>;
+		nxp,pn544-ven = <&tlmm 12 0>;
+		nxp,pn544-fw-dwnld = <&tlmm 93 0>;
+		nxp,pn544-clk-gpio = <&pm8998_gpios 21 0>;
+		nxp,pn544-ese-pwr = <&tlmm 37 0>;
+		nfc_voltage_s4-supply = <&vreg_s4a_1p8>;
+		nxp,pn544-wake-up = <&tlmm 116 0>;
+		interrupt-parent = <&tlmm>;
+		qcom,clk-src = "BBCLK3";
+		interrupts = <92 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active &pm8998_gpio21_default>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
+		clocks = <&clock_rpmcc RPM_SMD_LN_BB_CLK3>;
+		clock-names = "ref_clk";
+	};
 };
 
 &spi_1 {
 	status = "okay";
+};
+
+/* GPIO37 is used by NFC eSE power; PCIe0 has no endpoint on OnePlus 5/5T */
+&pcie0 {
+	status = "disabled";
 };
 
 &blsp1_uart3_hs {
