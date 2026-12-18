@@ -766,6 +766,42 @@ void l2cap_chan_close(struct l2cap_chan *chan, int reason)
 }
 EXPORT_SYMBOL(l2cap_chan_close);
 
+void l2cap_chan_close_unlocked(struct l2cap_chan *chan, int reason)
+{
+	struct l2cap_conn *conn;
+
+	for (;;) {
+		l2cap_chan_lock(chan);
+		conn = chan->conn;
+		if (conn)
+			l2cap_conn_get(conn);
+		l2cap_chan_unlock(chan);
+
+		if (conn)
+			mutex_lock(&conn->chan_lock);
+
+		l2cap_chan_lock(chan);
+		if (chan->conn != conn) {
+			l2cap_chan_unlock(chan);
+			if (conn) {
+				mutex_unlock(&conn->chan_lock);
+				l2cap_conn_put(conn);
+			}
+			cond_resched();
+			continue;
+		}
+		break;
+	}
+
+	l2cap_chan_close(chan, reason);
+	l2cap_chan_unlock(chan);
+	if (conn) {
+		mutex_unlock(&conn->chan_lock);
+		l2cap_conn_put(conn);
+	}
+}
+EXPORT_SYMBOL(l2cap_chan_close_unlocked);
+
 static inline u8 l2cap_get_auth_type(struct l2cap_chan *chan)
 {
 	switch (chan->chan_type) {
