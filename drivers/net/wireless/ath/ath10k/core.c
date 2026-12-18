@@ -2887,6 +2887,7 @@ struct ath10k *ath10k_core_create(size_t priv_size, struct device *dev,
 	init_completion(&ar->wow.wakeup_completed);
 
 	init_completion(&ar->install_key_done);
+	init_completion(&ar->peer_delete_done);
 	init_completion(&ar->vdev_setup_done);
 	init_completion(&ar->thermal.wmi_sync);
 	init_completion(&ar->bss_survey_done);

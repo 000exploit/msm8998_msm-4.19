@@ -1002,6 +1002,7 @@ struct ath10k {
 	u8 cfg_rx_chainmask;
 
 	struct completion install_key_done;
+	struct completion peer_delete_done;
 
 	int last_wmi_vdev_start_status;
 	struct completion vdev_setup_done;

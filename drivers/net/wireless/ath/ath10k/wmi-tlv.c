@@ -528,6 +528,15 @@ static void ath10k_wmi_tlv_op_rx(struct ath10k *ar, struct sk_buff *skb)
 	case WMI_TLV_PEER_STA_KICKOUT_EVENTID:
 		ath10k_wmi_event_peer_sta_kickout(ar, skb);
 		break;
+	case WMI_TLV_PEER_ASSOC_CONF_EVENTID:
+		ath10k_dbg(ar, ATH10K_DBG_WMI,
+			   "WMI_TLV_PEER_ASSOC_CONF_EVENTID\n");
+		break;
+	case WMI_TLV_PEER_DELETE_RESP_EVENTID:
+		ath10k_dbg(ar, ATH10K_DBG_WMI,
+			   "WMI_TLV_PEER_DELETE_RESP_EVENTID\n");
+		complete(&ar->peer_delete_done);
+		break;
 	case WMI_TLV_HOST_SWBA_EVENTID:
 		ath10k_wmi_event_host_swba(ar, skb);
 		break;
