@@ -18,6 +18,44 @@
 	height = <2160>;
 };
 
+&fingerprint_detect {
+	oem,dumpling;
+};
+
+&goodix_fp {
+	fp-gpio-enable = <&tlmm 65 0>;
+	pinctrl-names = "fp_en_init", "fp_dis_init";
+	pinctrl-0 = <&goodixfp_enable_init &goodixfp_irq_init>;
+	pinctrl-1 = <&goodixfp_disable_init>;
+	oem,dumpling;
+};
+
+&tlmm {
+	goodixfp_enable_init: goodixfp-enable-init-state {
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		output-high;
+	};
+
+	goodixfp_disable_init: goodixfp-disable-init-state {
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		output-low;
+	};
+
+	goodixfp_irq_init: goodixfp-irq-init-state {
+		pins = "gpio121";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+};
+
 &snd_9335 {
 	op,project_17801;
 	qcom,audio-routing =
