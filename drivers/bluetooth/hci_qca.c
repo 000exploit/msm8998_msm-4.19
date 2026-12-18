@@ -104,6 +104,7 @@ struct qca_data {
 	struct work_struct ws_awake_device;
 	struct work_struct ws_rx_vote_off;
 	struct work_struct ws_tx_vote_off;
+	bool shutting_down;
 	unsigned long flags;
 
 	/* For debugging purpose */
@@ -286,14 +287,18 @@ static void qca_wq_awake_device(struct work_struct *work)
 	struct qca_data *qca = container_of(work, struct qca_data,
 					    ws_awake_device);
 	struct hci_uart *hu = qca->hu;
-	unsigned long retrans_delay;
+	unsigned long flags, retrans_delay;
 
 	BT_DBG("hu %p wq awake device", hu);
 
+	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
+
 	/* Vote for serial clock */
 	serial_clock_vote(HCI_IBS_TX_VOTE_CLOCK_ON, hu);
-
-	spin_lock(&qca->hci_ibs_lock);
 
 	/* Send wake indication to device */
 	if (send_hci_ibs_cmd(HCI_IBS_WAKE_IND, hu) < 0)
@@ -305,7 +310,7 @@ static void qca_wq_awake_device(struct work_struct *work)
 	retrans_delay = msecs_to_jiffies(qca->wake_retrans);
 	mod_timer(&qca->wake_retrans_timer, jiffies + retrans_delay);
 
-	spin_unlock(&qca->hci_ibs_lock);
+	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 
 	/* Actually send the packets */
 	hci_uart_tx_wakeup(hu);
@@ -316,12 +321,17 @@ static void qca_wq_awake_rx(struct work_struct *work)
 	struct qca_data *qca = container_of(work, struct qca_data,
 					    ws_awake_rx);
 	struct hci_uart *hu = qca->hu;
+	unsigned long flags;
 
 	BT_DBG("hu %p wq awake rx", hu);
 
-	serial_clock_vote(HCI_IBS_RX_VOTE_CLOCK_ON, hu);
+	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
 
-	spin_lock(&qca->hci_ibs_lock);
+	serial_clock_vote(HCI_IBS_RX_VOTE_CLOCK_ON, hu);
 	qca->rx_ibs_state = HCI_IBS_RX_AWAKE;
 
 	/* Always acknowledge device wake up,
@@ -332,7 +342,7 @@ static void qca_wq_awake_rx(struct work_struct *work)
 
 	qca->ibs_sent_wacks++;
 
-	spin_unlock(&qca->hci_ibs_lock);
+	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 
 	/* Actually send the packets */
 	hci_uart_tx_wakeup(hu);
@@ -343,10 +353,14 @@ static void qca_wq_serial_rx_clock_vote_off(struct work_struct *work)
 	struct qca_data *qca = container_of(work, struct qca_data,
 					    ws_rx_vote_off);
 	struct hci_uart *hu = qca->hu;
+	unsigned long flags;
 
 	BT_DBG("hu %p rx clock vote off", hu);
 
-	serial_clock_vote(HCI_IBS_RX_VOTE_CLOCK_OFF, hu);
+	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+	if (!qca->shutting_down)
+		serial_clock_vote(HCI_IBS_RX_VOTE_CLOCK_OFF, hu);
+	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 }
 
 static void qca_wq_serial_tx_clock_vote_off(struct work_struct *work)
@@ -354,8 +368,16 @@ static void qca_wq_serial_tx_clock_vote_off(struct work_struct *work)
 	struct qca_data *qca = container_of(work, struct qca_data,
 					    ws_tx_vote_off);
 	struct hci_uart *hu = qca->hu;
+	unsigned long flags;
 
 	BT_DBG("hu %p tx clock vote off", hu);
+
+	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
+	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 
 	/* Run HCI tx handling unlocked */
 	hci_uart_tx_wakeup(hu);
@@ -363,7 +385,10 @@ static void qca_wq_serial_tx_clock_vote_off(struct work_struct *work)
 	/* Now that message queued to tty driver, vote for tty clocks off.
 	 * It is up to the tty driver to pend the clocks off until tx done.
 	 */
-	serial_clock_vote(HCI_IBS_TX_VOTE_CLOCK_OFF, hu);
+	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+	if (!qca->shutting_down)
+		serial_clock_vote(HCI_IBS_TX_VOTE_CLOCK_OFF, hu);
+	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 }
 
 static void hci_ibs_tx_idle_timeout(struct timer_list *t)
@@ -376,6 +401,11 @@ static void hci_ibs_tx_idle_timeout(struct timer_list *t)
 
 	spin_lock_irqsave_nested(&qca->hci_ibs_lock,
 				 flags, SINGLE_DEPTH_NESTING);
+
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
 
 	switch (qca->tx_ibs_state) {
 	case HCI_IBS_TX_AWAKE:
@@ -413,6 +443,11 @@ static void hci_ibs_wake_retrans_timeout(struct timer_list *t)
 
 	spin_lock_irqsave_nested(&qca->hci_ibs_lock,
 				 flags, SINGLE_DEPTH_NESTING);
+
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
 
 	switch (qca->tx_ibs_state) {
 	case HCI_IBS_TX_WAKING:
@@ -598,16 +633,31 @@ static int qca_close(struct hci_uart *hu)
 {
 	struct qca_serdev *qcadev;
 	struct qca_data *qca = hu->priv;
+	unsigned long flags;
 
 	BT_DBG("hu %p qca close", hu);
 
+	/*
+	 * Prevent timers and queued work from rearming timers or touching
+	 * the transport while the workqueue is being drained.
+	 */
+	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+	qca->shutting_down = true;
 	serial_clock_vote(HCI_IBS_VOTE_STATS_UPDATE, hu);
+	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 
+	/*
+	 * Linux 4.19 has no timer_shutdown_sync(). The shutdown flag,
+	 * checked under hci_ibs_lock by every asynchronous timer/work
+	 * rearm path, provides the required no-rearm guarantee here.
+	 */
+	del_timer_sync(&qca->tx_idle_timer);
+	del_timer_sync(&qca->wake_retrans_timer);
+	destroy_workqueue(qca->workqueue);
+
+	/* No timer or work item can enqueue anything after this point. */
 	skb_queue_purge(&qca->tx_wait_q);
 	skb_queue_purge(&qca->txq);
-	del_timer(&qca->tx_idle_timer);
-	del_timer(&qca->wake_retrans_timer);
-	destroy_workqueue(qca->workqueue);
 	qca->hu = NULL;
 
 	if (hu->serdev) {
@@ -637,6 +687,11 @@ static void device_want_to_wakeup(struct hci_uart *hu)
 	BT_DBG("hu %p want to wake up", hu);
 
 	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
 
 	qca->ibs_recv_wakes++;
 
@@ -684,6 +739,11 @@ static void device_want_to_sleep(struct hci_uart *hu)
 
 	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
 
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
+
 	qca->ibs_recv_slps++;
 
 	switch (qca->rx_ibs_state) {
@@ -718,6 +778,11 @@ static void device_woke_up(struct hci_uart *hu)
 	BT_DBG("hu %p woke up", hu);
 
 	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		return;
+	}
 
 	qca->ibs_recv_wacks++;
 
@@ -778,6 +843,12 @@ static int qca_enqueue(struct hci_uart *hu, struct sk_buff *skb)
 	}
 
 	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
+
+	if (qca->shutting_down) {
+		spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
+		kfree_skb(skb);
+		return 0;
+	}
 
 	/* Act according to current state */
 	switch (qca->tx_ibs_state) {
