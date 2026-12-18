@@ -2194,3 +2194,4 @@
 &cpu7 { qcom,lmh-dcvs = <&lmh_dcvs1>; };
 
 #include "msm8998-camera.dtsi"
+#include "msm8998-oneplus-camera.dtsi"
