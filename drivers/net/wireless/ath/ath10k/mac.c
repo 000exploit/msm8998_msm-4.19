@@ -270,6 +270,9 @@ static int ath10k_send_key(struct ath10k_vif *arvif,
 	if (cmd == DISABLE_KEY) {
 		arg.key_cipher = WMI_CIPHER_NONE;
 		arg.key_data = NULL;
+		arg.key_len = 0;
+		arg.key_txmic_len = 0;
+		arg.key_rxmic_len = 0;
 	}
 
 	return ath10k_wmi_vdev_install_key(arvif->ar, &arg);
