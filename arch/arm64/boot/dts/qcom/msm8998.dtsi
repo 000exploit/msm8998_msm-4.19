@@ -23,6 +23,7 @@
 	aliases {
 		i2c5 = &blsp1_i2c5;
 		i2c6 = &blsp1_i2c6;
+		i2c9 = &blsp2_i2c9;
 		spi1 = &spi_1;
 		uart3 = &blsp1_uart3_hs;
 		ufshc1 = &ufs1;
@@ -221,6 +222,28 @@
 						0x4400 2>;
 			};
 		};
+		glink_adsp: adsp {
+			qcom,remote-pid = <2>;
+			transport = "smem";
+			mboxes = <&apcs_glb 9>;
+			mbox-names = "adsp_smem";
+			interrupts = <GIC_SPI 157 IRQ_TYPE_EDGE_RISING>;
+
+			label = "adsp";
+			qcom,glink-label = "lpass";
+
+			qcom,adsp_qrtr {
+				qcom,glink-channels = "IPCRTR";
+				qcom,intents = <0x800  5
+						0x2000 3
+						0x4400 2>;
+			};
+
+			qcom,apr_tal_rpmsg {
+				qcom,glink-channels = "apr_audio_svc";
+				qcom,intents = <0x200 20>;
+			};
+		};
 	}; // qcom,glink
 
 	timer {
@@ -289,6 +312,7 @@
 		};
 
 		adsp_fw_mem: memory@8b200000 {
+			compatible = "removed-dma-pool";
 			reg = <0x0 0x8b200000 0x0 0x1a00000>;
 			no-map;
 		};
@@ -607,6 +631,30 @@
 			status = "disabled";
 		};
 
+		blsp2_i2c9: i2c@c1b7000 {
+			compatible = "qcom,i2c-msm-v2";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0xc1b7000 0x600>;
+			reg-names = "qup_phys_addr";
+			interrupt-names = "qup_irq";
+			interrupts = <GIC_SPI 103 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,master-id = <84>;
+			qcom,clk-freq-out = <400000>;
+			qcom,clk-freq-in = <19200000>;
+			qcom,disable-dma;
+			clock-names = "iface_clk", "core_clk";
+			clocks = <&clock_gcc GCC_BLSP2_AHB_CLK>,
+				 <&clock_gcc GCC_BLSP2_QUP3_I2C_APPS_CLK>;
+			qcom,i2c-dat = <&tlmm 51 0x00>;
+			qcom,i2c-clk = <&tlmm 52 0x00>;
+			pinctrl-names = "i2c_active", "i2c_sleep", "i2c_bitbang";
+			pinctrl-0 = <&i2c_9_active>;
+			pinctrl-1 = <&i2c_9_sleep>;
+			pinctrl-2 = <&i2c_9_bitbang>;
+			status = "disabled";
+		};
+
 		spi_1: spi@c175000 {
 			compatible = "qcom,spi-qup-v2.2.1";
 			#address-cells = <1>;
@@ -766,6 +814,33 @@
 				<GIC_SPI 463 IRQ_TYPE_LEVEL_HIGH>,
 				<GIC_SPI 464 IRQ_TYPE_LEVEL_HIGH>,
 				<GIC_SPI 465 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		lpass_q6_smmu: iommu@5100000 {
+			compatible = "qcom,smmu-v2";
+			reg = <0x5100000 0x40000>;
+			#iommu-cells = <1>;
+			qcom,tz-device-id = "LPASS";
+			qcom,skip-init;
+			qcom,use-3-lvl-tables;
+			qcom,regulator-names = "vdd";
+			#global-interrupts = <0>;
+			interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 393 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 394 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 395 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 396 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 397 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 398 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 399 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 400 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 401 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 402 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 403 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 137 IRQ_TYPE_LEVEL_HIGH>;
+			vdd-supply = <&gdsc_hlos1_vote_lpass_adsp>;
+			clocks = <&clock_gcc HLOS1_VOTE_LPASS_ADSP_SMMU_CLK>;
+			clock-names = "lpass_q6_smmu_clk";
 		};
 
 		mmss_smmu: iommu@cd00000 {
@@ -1079,6 +1154,216 @@
 				drive-strength = <2>;
 				bias-no-pull;
 			};
+
+			i2c_9_active: blsp2-i2c9-active-state {
+				pins = "gpio51", "gpio52";
+				function = "blsp_i2c9";
+				drive-strength = <2>;
+				bias-disable;
+			};
+
+			i2c_9_sleep: blsp2-i2c9-sleep-state {
+				pins = "gpio51", "gpio52";
+				function = "blsp_i2c9";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+
+			i2c_9_bitbang: blsp2-i2c9-bitbang-state {
+				pins = "gpio51", "gpio52";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+
+			wcd_intr_default: wcd-intr-default-state {
+				pins = "gpio54";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+
+			hph_en0_idle: hph-en0-idle-state {
+				pins = "gpio67";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-low;
+			};
+
+			hph_en0_active: hph-en0-active-state {
+				pins = "gpio67";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
+				output-high;
+			};
+
+			hph_en1_idle: hph-en1-idle-state {
+				pins = "gpio68";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-low;
+			};
+
+			hph_en1_active: hph-en1-active-state {
+				pins = "gpio68";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
+				output-high;
+			};
+
+			wcd_gnd_mic_swap_idle: wcd-gnd-mic-swap-idle-state {
+				pins = "gpio75";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-low;
+			};
+
+			wcd_gnd_mic_swap_active: wcd-gnd-mic-swap-active-state {
+				pins = "gpio75";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
+				output-high;
+			};
+
+			wcd_usbc_analog_en1_idle: wcd-usbc-analog-en1-idle-state {
+				pins = "gpio59";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-low;
+			};
+
+			wcd_usbc_analog_en1_active: wcd-usbc-analog-en1-active-state {
+				pins = "gpio59";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
+				output-high;
+			};
+
+			wcd_usbc_analog_en2n_idle: wcd-usbc-analog-en2n-idle-state {
+				pins = "gpio60";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
+				output-high;
+			};
+
+			wcd_usbc_analog_en2n_active: wcd-usbc-analog-en2n-active-state {
+				pins = "gpio60";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-low;
+			};
+
+			cdc_reset_sleep: cdc-reset-sleep-state {
+				pins = "gpio64";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-disable;
+				output-low;
+			};
+
+			cdc_reset_active: cdc-reset-active-state {
+				pins = "gpio64";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-pull-down;
+				output-high;
+			};
+
+			spkr_1_sd_n_sleep: spkr-1-sd-n-sleep-state {
+				pins = "gpio65";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+
+			spkr_1_sd_n_active: spkr-1-sd-n-active-state {
+				pins = "gpio65";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-disable;
+				output-high;
+			};
+
+			spkr_2_sd_n_sleep: spkr-2-sd-n-sleep-state {
+				pins = "gpio66";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+
+			spkr_2_sd_n_active: spkr-2-sd-n-active-state {
+				pins = "gpio66";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-disable;
+				output-high;
+			};
+
+			quat_mi2s_sleep: quat-mi2s-sleep-state {
+				pins = "gpio58", "gpio59", "gpio60", "gpio61";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+
+			quat_mi2s_active: quat-mi2s-active-state {
+				pins = "gpio58", "gpio59", "gpio60", "gpio61";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+
+			quat_tdm_sleep: quat-tdm-sleep-state {
+				pins = "gpio58", "gpio59", "gpio60", "gpio61";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+
+			quat_tdm_active: quat-tdm-active-state {
+				pins = "gpio58", "gpio59", "gpio60", "gpio61";
+				function = "qua_mi2s";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+
+			spkr_i2s_clk_sleep: spkr-i2s-clk-sleep-state {
+				pins = "gpio69";
+				function = "spkr_i2s";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+
+			spkr_i2s_clk_active: spkr-i2s-clk-active-state {
+				pins = "gpio69";
+				function = "spkr_i2s";
+				drive-strength = <8>;
+				bias-disable;
+			};
+
+			tfa9891_default: tfa9891-default-state {
+				pins = "gpio49", "gpio50";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
+			};
 		}; // tlmm
 
 		rpm_msg_ram: sram@778000 {
@@ -1119,7 +1404,7 @@
 			regulator-name = "gdsc_hlos1_vote_lpass_adsp";
 			qcom,no-status-check-on-disable;
 			qcom,gds-timeout = <500>;
-			status = "disabled";
+			status = "okay";
 		};
 
 		gdsc_hlos1_vote_lpass_core: qcom,gdsc@17d038 {
@@ -1128,7 +1413,7 @@
 			regulator-name = "gdsc_hlos1_vote_lpass_core";
 			qcom,no-status-check-on-disable;
 			qcom,gds-timeout = <500>;
-			status = "disabled";
+			status = "okay";
 		};
 
 		usb3: ssusb@a800000 {
@@ -1811,6 +2096,26 @@
 
 		smp2p_wlan_1_in: qcom,smp2p-wlan-1-in {
 			qcom,entry-name = "wlan";
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+	};
+
+	qcom,smp2p-adsp {
+		compatible = "qcom,smp2p";
+		qcom,smem = <443>, <429>;
+		interrupts = <GIC_SPI 158 IRQ_TYPE_EDGE_RISING>;
+		mboxes = <&apcs_glb 10>;
+		qcom,local-pid = <0>;
+		qcom,remote-pid = <2>;
+
+		adsp_smp2p_out: master-kernel {
+			qcom,entry-name = "master-kernel";
+			#qcom,smem-state-cells = <1>;
+		};
+
+		adsp_smp2p_in: slave-kernel {
+			qcom,entry-name = "slave-kernel";
 			interrupt-controller;
 			#interrupt-cells = <2>;
 		};
