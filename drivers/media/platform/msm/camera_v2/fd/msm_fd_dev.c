@@ -1371,9 +1371,10 @@ static int fd_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Fail to get hw\n");
 		goto error_hw_get_request_irq;
 	}
-	fd->hw_revision = msm_fd_hw_get_revision(fd);
+	i = msm_fd_hw_get_revision(fd);
 
 	msm_fd_hw_put(fd);
+	fd->hw_revision = i;
 
 	ret = msm_fd_hw_request_irq(pdev, fd, msm_fd_wq_handler);
 	if (ret < 0) {
