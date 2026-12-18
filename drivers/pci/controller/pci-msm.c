@@ -4256,11 +4256,11 @@ static int msm_pcie_get_resources(struct msm_pcie_dev_t *dev,
 		dev->bus_client =
 			msm_bus_scale_register_client(dev->bus_scale_table);
 		if (!dev->bus_client) {
-			PCIE_ERR(dev,
-				"PCIe: RC%d:Failed to register bus client %s\n",
+			PCIE_DBG(dev,
+				"PCIe: RC%d: bus driver not ready for %s\n",
 				dev->rc_idx, dev->pdev->name);
 			msm_bus_cl_clear_pdata(dev->bus_scale_table);
-			return -ENODEV;
+			return -EPROBE_DEFER;
 		}
 	}
 
