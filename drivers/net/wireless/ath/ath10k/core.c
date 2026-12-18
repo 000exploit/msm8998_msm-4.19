@@ -19,6 +19,8 @@
 #include <linux/module.h>
 #include <linux/firmware.h>
 #include <linux/of.h>
+#include <linux/property.h>
+#include <linux/etherdevice.h>
 #include <linux/dmi.h>
 #include <linux/ctype.h>
 #include <asm/byteorder.h>
@@ -2511,6 +2513,44 @@ void ath10k_core_stop(struct ath10k *ar)
 }
 EXPORT_SYMBOL(ath10k_core_stop);
 
+static int ath10k_core_read_mac_from_file(struct ath10k *ar)
+{
+	static const char prefix[] = "Intf0MacAddress=";
+	const size_t prefix_len = sizeof(prefix) - 1;
+	const struct firmware *fw;
+	const char *line, *end;
+	int ret;
+
+	ret = request_firmware(&fw, "wlan/qca_cld/wlan_mac.bin", ar->dev);
+	if (ret)
+		return ret;
+
+	line = fw->data;
+	end = line + fw->size;
+	ret = -ENOENT;
+	while (line < end) {
+		const char *nl = memchr(line, '\n', end - line);
+		size_t len = nl ? (size_t)(nl - line) : (size_t)(end - line);
+		u8 addr[ETH_ALEN];
+
+		if (len >= prefix_len + 2 * ETH_ALEN &&
+		    !strncmp(line, prefix, prefix_len) &&
+		    hex2bin(addr, line + prefix_len, ETH_ALEN) == 0 &&
+		    is_valid_ether_addr(addr)) {
+			ether_addr_copy(ar->mac_addr, addr);
+			ret = 0;
+			break;
+		}
+
+		if (!nl)
+			break;
+		line = nl + 1;
+	}
+
+	release_firmware(fw);
+	return ret;
+}
+
 /* mac80211 manages fw/hw initialization through start/stop hooks. However in
  * order to know what hw capabilities should be advertised to mac80211 it is
  * necessary to load the firmware (and tear it down immediately since start
@@ -2625,6 +2665,10 @@ static int ath10k_core_probe_fw(struct ath10k *ar)
 
 		ath10k_debug_print_board_info(ar);
 	}
+
+	device_get_mac_address(ar->dev, ar->mac_addr, ETH_ALEN);
+	if (!is_valid_ether_addr(ar->mac_addr))
+		ath10k_core_read_mac_from_file(ar);
 
 	ret = ath10k_core_init_firmware_features(ar);
 	if (ret) {
