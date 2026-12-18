@@ -8,6 +8,7 @@
 
 #include <linux/types.h>
 #include <linux/notifier.h>
+#include <linux/mutex.h>
 /**********************************************************/
 enum FP_MODE{
 	GF_IMAGE_MODE = 0,
@@ -126,6 +127,8 @@ struct gf_dev {
 	struct clk *iface_clk;
 
 	struct input_dev *input;
+	struct mutex lock;
+	bool removing;
 	/* buffer is NULL unless this device is open (users > 0) */
 	unsigned users;
 	signed irq_gpio;

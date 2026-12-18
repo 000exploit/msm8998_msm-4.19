@@ -94,6 +94,9 @@ struct gf_key_map maps[] = {
 
 static void gf_enable_irq(struct gf_dev *gf_dev)
 {
+	if (gf_dev->removing || gf_dev->irq <= 0)
+		return;
+
 	if (!gf_dev->irq_enabled) {
 		enable_irq(gf_dev->irq);
 		gf_dev->irq_enabled = 1;
@@ -102,6 +105,9 @@ static void gf_enable_irq(struct gf_dev *gf_dev)
 
 static void gf_disable_irq(struct gf_dev *gf_dev)
 {
+	if (gf_dev->irq <= 0)
+		return;
+
 	if (gf_dev->irq_enabled) {
 		gf_dev->irq_enabled = 0;
 		disable_irq(gf_dev->irq);
@@ -305,6 +311,9 @@ static void nav_event_input(struct gf_dev *gf_dev, gf_nav_event_t nav_event)
 		break;
 	}
 
+	if (!gf_dev->input)
+		return;
+
 	if ((nav_event != GF_NAV_FINGER_DOWN) && (nav_event != GF_NAV_FINGER_UP)) {
 		input_report_key(gf_dev->input, nav_input, 1);
 		input_sync(gf_dev->input);
@@ -330,6 +339,9 @@ static void gf_kernel_key_input(struct gf_dev *gf_dev, struct gf_key *gf_key)
 	pr_debug("%s: key event[%d], key=%d, value=%d\n",
 		 __func__, key_input, gf_key->key, gf_key->value);
 
+	if (!gf_dev->input)
+		return;
+
 	if ((GF_KEY_POWER == gf_key->key || GF_KEY_CAMERA == gf_key->key)
 			&& (gf_key->value == 1)) {
 		input_report_key(gf_dev->input, key_input, 1);
@@ -346,7 +358,7 @@ static void gf_kernel_key_input(struct gf_dev *gf_dev, struct gf_key *gf_key)
 
 static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
-	struct gf_dev *gf_dev = &gf;
+	struct gf_dev *gf_dev = filp->private_data;
 	struct gf_key gf_key;
 #if defined(SUPPORT_NAV_EVENT)
 	gf_nav_event_t nav_event = GF_NAV_NONE;
@@ -354,6 +366,9 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	int retval = 0;
 	u8 netlink_route = NETLINK_TEST;
 	struct gf_ioc_chip_info info;
+
+	if (!gf_dev)
+		return -ENODEV;
 
 	if (_IOC_TYPE(cmd) != GF_IOC_MAGIC)
 		return -ENODEV;
@@ -365,12 +380,20 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	if (retval)
 		return -EFAULT;
 
+	mutex_lock(&gf_dev->lock);
+
+	if (gf_dev->removing) {
+		retval = -ENODEV;
+		goto out;
+	}
+
 	if (gf_dev->device_available == 0) {
 		if ((cmd == GF_IOC_ENABLE_POWER) || (cmd == GF_IOC_DISABLE_POWER)) {
 			pr_debug("power cmd\n");
 		} else {
 			pr_debug("sensor is powered off\n");
-			return -ENODEV;
+			retval = -ENODEV;
+			goto out;
 		}
 	}
 
@@ -474,6 +497,8 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		break;
 	}
 
+out:
+	mutex_unlock(&gf_dev->lock);
 	return retval;
 }
 
@@ -517,15 +542,21 @@ static int gf_open(struct inode *inode, struct file *filp)
 	}
 
 	if (status == 0) {
-		gf_dev->users++;
-		filp->private_data = gf_dev;
-		nonseekable_open(inode, filp);
-		dev_dbg(&gf_dev->spi->dev, "opened (users=%u, irq=%d)\n",
-			gf_dev->users, gf_dev->irq);
-		if (gf_dev->users == 1)
-			gf_enable_irq(gf_dev);
-		gf_hw_reset(gf_dev, 3);
-		gf_dev->device_available = 1;
+		mutex_lock(&gf_dev->lock);
+		if (gf_dev->removing) {
+			status = -ENXIO;
+		} else {
+			gf_dev->users++;
+			filp->private_data = gf_dev;
+			nonseekable_open(inode, filp);
+			dev_dbg(&gf_dev->spi->dev, "opened (users=%u, irq=%d)\n",
+				gf_dev->users, gf_dev->irq);
+			if (gf_dev->users == 1)
+				gf_enable_irq(gf_dev);
+			gf_hw_reset(gf_dev, 3);
+			gf_dev->device_available = 1;
+		}
+		mutex_unlock(&gf_dev->lock);
 	} else {
 		pr_err("no device for minor %d\n", iminor(inode));
 	}
@@ -547,24 +578,25 @@ static int gf_fasync(int fd, struct file *filp, int mode)
 
 static int gf_release(struct inode *inode, struct file *filp)
 {
-	struct gf_dev *gf_dev;
-	int status = 0;
+	struct gf_dev *gf_dev = filp->private_data;
 
-	mutex_lock(&device_list_lock);
-	gf_dev = filp->private_data;
+	if (!gf_dev)
+		return 0;
+
+	mutex_lock(&gf_dev->lock);
 	filp->private_data = NULL;
 
-	/*last close?? */
-	gf_dev->users--;
-	if (!gf_dev->users) {
+	if (gf_dev->users)
+		gf_dev->users--;
+	if (!gf_dev->users && !gf_dev->removing) {
 		dev_dbg(&gf_dev->spi->dev, "closing (irq=%d)\n", gf_dev->irq);
 		gf_disable_irq(gf_dev);
 		/* power off the sensor */
 		gf_dev->device_available = 0;
 		gf_power_off(gf_dev);
 	}
-	mutex_unlock(&device_list_lock);
-	return status;
+	mutex_unlock(&gf_dev->lock);
+	return 0;
 }
 
 static const struct file_operations gf_fops = {
@@ -590,9 +622,18 @@ static ssize_t proximity_state_set(struct device *dev,
 	struct gf_dev *gf_dev = dev_get_drvdata(dev);
 	int rc, val;
 
+	if (!gf_dev)
+		return -ENODEV;
+
 	rc = kstrtoint(buf, 10, &val);
 	if (rc)
 		return -EINVAL;
+
+	mutex_lock(&gf_dev->lock);
+	if (gf_dev->removing) {
+		mutex_unlock(&gf_dev->lock);
+		return -ENODEV;
+	}
 
 	gf_dev->proximity_state = !!val;
 
@@ -601,6 +642,7 @@ static ssize_t proximity_state_set(struct device *dev,
 	} else {
 		gf_enable_irq(gf_dev);
 	}
+	mutex_unlock(&gf_dev->lock);
 
 	return count;
 }
@@ -619,7 +661,7 @@ static const struct attribute_group attribute_group = {
 static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 		unsigned long val, void *data)
 {
-	struct gf_dev *gf_dev;
+	struct gf_dev *gf_dev = container_of(nb, struct gf_dev, notifier);
 	struct fb_event *evdata = data;
 	unsigned int blank;
 	char temp[2] = { 0, 0 };
@@ -627,9 +669,11 @@ static int goodix_fb_state_chg_callback(struct notifier_block *nb,
 	if (val != FB_EARLY_EVENT_BLANK)
 		return 0;
 
-	dev_dbg(&gf.spi->dev, "fb state changed: %lu\n", val);
-	gf_dev = container_of(nb, struct gf_dev, notifier);
-	if (evdata && evdata->data && val == FB_EARLY_EVENT_BLANK && gf_dev) {
+	if (!gf_dev->spi)
+		return NOTIFY_DONE;
+
+	dev_dbg(&gf_dev->spi->dev, "fb state changed: %lu\n", val);
+	if (evdata && evdata->data) {
 		blank = *(int *)(evdata->data);
 		switch (blank) {
 		case FB_BLANK_POWERDOWN:
@@ -680,9 +724,25 @@ static int gf_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	int status = -EINVAL;
 	unsigned long minor;
+	bool input_registered = false;
 	int i;
 
 	/* Initialize the driver data */
+	mutex_lock(&gf_dev->lock);
+	if (gf_dev->users) {
+		mutex_unlock(&gf_dev->lock);
+		dev_err(dev, "device still has open file descriptors\n");
+		return -EBUSY;
+	}
+	gf_dev->removing = false;
+	gf_dev->input = NULL;
+	gf_dev->irq = 0;
+	gf_dev->irq_enabled = 0;
+	gf_dev->device_available = 0;
+	gf_dev->fb_black = 0;
+	gf_dev->devt = 0;
+	mutex_unlock(&gf_dev->lock);
+
 	INIT_LIST_HEAD(&gf_dev->device_entry);
 #if defined(USE_SPI_BUS)
 	gf_dev->spi = spi;
@@ -693,8 +753,6 @@ static int gf_probe(struct platform_device *pdev)
 	gf_dev->reset_gpio = -EINVAL;
 	gf_dev->pwr_gpio = -EINVAL;
 	gf_dev->enable_gpio = -EINVAL;
-	gf_dev->device_available = 0;
-	gf_dev->fb_black = 0;
 
 	if (gf_parse_dts(gf_dev))
 		goto error_hw;
@@ -770,6 +828,7 @@ static int gf_probe(struct platform_device *pdev)
 		dev_err(dev, "failed to register input device: %d\n", status);
 		goto error_input;
 	}
+	input_registered = true;
 #ifdef AP_CONTROL_CLK
 	pr_debug("Get the clk resource.\n");
 	/* Enable spi clock */
@@ -782,14 +841,11 @@ static int gf_probe(struct platform_device *pdev)
 	spi_clock_set(gf_dev, 1000000);
 #endif
 
-	gf_dev->notifier = goodix_noti_block;
-	fb_register_client(&gf_dev->notifier);
-
 	gf_dev->irq = gf_irq_num(gf_dev);
 	if (gf_dev->irq < 0) {
 		dev_err(dev, "failed to get IRQ number: %d\n", gf_dev->irq);
 		status = gf_dev->irq;
-		goto error_input;
+		goto err_wakeup;
 	}
 
 	fp_wakeup = wakeup_source_register(NULL, "fp_wakeup");
@@ -803,6 +859,7 @@ static int gf_probe(struct platform_device *pdev)
 	if (status) {
 		dev_err(dev, "failed to request IRQ %d: %d\n",
 			gf_dev->irq, status);
+		gf_dev->irq = 0;
 		goto err_wakeup;
 	}
 	enable_irq_wake(gf_dev->irq);
@@ -810,21 +867,34 @@ static int gf_probe(struct platform_device *pdev)
 	gf_disable_irq(gf_dev);
 	gpio_set_value(gf_dev->reset_gpio, 0);
 
+	gf_dev->notifier = goodix_noti_block;
+	status = fb_register_client(&gf_dev->notifier);
+	if (status) {
+		dev_err(dev, "failed to register fb notifier: %d\n", status);
+		goto err_irq;
+	}
+
 	dev_set_drvdata(dev, gf_dev);
 
 	status = sysfs_create_group(&dev->kobj, &attribute_group);
 	if (status) {
 		dev_err(dev, "could not create sysfs\n");
-		goto err_irq;
+		goto err_fb;
 	}
 
 	dev_info(dev, "Goodix fingerprint driver V%d.%d.%02d\n",
 		 VER_MAJOR, VER_MINOR, PATCH_LEVEL);
 	return 0;
 
-err_irq:
-	free_irq(gf_dev->irq, gf_dev);
+err_fb:
 	fb_unregister_client(&gf_dev->notifier);
+err_irq:
+	if (gf_dev->irq > 0) {
+		gf_disable_irq(gf_dev);
+		disable_irq_wake(gf_dev->irq);
+		free_irq(gf_dev->irq, gf_dev);
+		gf_dev->irq = 0;
+	}
 err_wakeup:
 	if (fp_wakeup) {
 		wakeup_source_unregister(fp_wakeup);
@@ -835,21 +905,23 @@ gfspi_probe_clk_enable_failed:
 	gfspi_ioctl_clk_uninit(gf_dev);
 gfspi_probe_clk_init_failed:
 #endif
-	input_unregister_device(gf_dev->input);
-	gf_dev->input = NULL;
-	goto error_dev;
 error_input:
 	if (gf_dev->input) {
-		input_free_device(gf_dev->input);
+		if (input_registered)
+			input_unregister_device(gf_dev->input);
+		else
+			input_free_device(gf_dev->input);
 		gf_dev->input = NULL;
 	}
 error_dev:
 	if (gf_dev->devt != 0) {
 		dev_dbg(dev, "probe failed: %d\n", status);
 		mutex_lock(&device_list_lock);
-		list_del(&gf_dev->device_entry);
+		if (!list_empty(&gf_dev->device_entry))
+			list_del_init(&gf_dev->device_entry);
 		device_destroy(gf_class, gf_dev->devt);
 		clear_bit(MINOR(gf_dev->devt), minors);
+		gf_dev->devt = 0;
 		mutex_unlock(&device_list_lock);
 	}
 error_hw:
@@ -866,10 +938,23 @@ static int gf_remove(struct platform_device *pdev)
 #endif
 {
 	struct gf_dev *gf_dev = &gf;
+	struct device *dev = &gf_dev->spi->dev;
 
-	/* make sure ops on existing fds can abort cleanly */
-	if (gf_dev->irq)
+	mutex_lock(&device_list_lock);
+	mutex_lock(&gf_dev->lock);
+
+	gf_dev->removing = true;
+	gf_dev->device_available = 0;
+	gf_dev->fb_black = 0;
+
+	if (gf_dev->irq > 0) {
+		gf_disable_irq(gf_dev);
+		disable_irq_wake(gf_dev->irq);
 		free_irq(gf_dev->irq, gf_dev);
+		gf_dev->irq = 0;
+	}
+
+	fb_unregister_client(&gf_dev->notifier);
 
 	if (fp_wakeup) {
 		wakeup_source_unregister(fp_wakeup);
@@ -881,15 +966,21 @@ static int gf_remove(struct platform_device *pdev)
 		gf_dev->input = NULL;
 	}
 
-	/* prevent new opens */
-	mutex_lock(&device_list_lock);
-	list_del(&gf_dev->device_entry);
-	device_destroy(gf_class, gf_dev->devt);
-	clear_bit(MINOR(gf_dev->devt), minors);
-	if (gf_dev->users == 0)
-		gf_cleanup(gf_dev);
+	sysfs_remove_group(&dev->kobj, &attribute_group);
+	dev_set_drvdata(dev, NULL);
 
-	fb_unregister_client(&gf_dev->notifier);
+	if (gf_dev->devt != 0) {
+		if (!list_empty(&gf_dev->device_entry))
+			list_del_init(&gf_dev->device_entry);
+		device_destroy(gf_class, gf_dev->devt);
+		clear_bit(MINOR(gf_dev->devt), minors);
+		gf_dev->devt = 0;
+	}
+
+	gf_cleanup(gf_dev);
+	gf_dev->spi = NULL;
+
+	mutex_unlock(&gf_dev->lock);
 	mutex_unlock(&device_list_lock);
 
 	return 0;
@@ -925,6 +1016,7 @@ static int __init gf_init(void)
 	pr_debug("fp version 0x%x\n", fp_version);
 	if (0x03 != fp_version)
 		return 0;
+	mutex_init(&gf.lock);
 	BUILD_BUG_ON(N_SPI_MINORS > 256);
 	status = register_chrdev(SPIDEV_MAJOR, CHRD_DRIVER_NAME, &gf_fops);
 	if (status < 0) {
@@ -934,7 +1026,7 @@ static int __init gf_init(void)
 	SPIDEV_MAJOR = status;
 	gf_class = class_create(THIS_MODULE, CLASS_NAME);
 	if (IS_ERR(gf_class)) {
-		unregister_chrdev(SPIDEV_MAJOR, gf_driver.driver.name);
+		unregister_chrdev(SPIDEV_MAJOR, CHRD_DRIVER_NAME);
 		pr_warn("Failed to create class.\n");
 		return PTR_ERR(gf_class);
 	}
@@ -945,7 +1037,7 @@ static int __init gf_init(void)
 #endif
 	if (status < 0) {
 		class_destroy(gf_class);
-		unregister_chrdev(SPIDEV_MAJOR, gf_driver.driver.name);
+		unregister_chrdev(SPIDEV_MAJOR, CHRD_DRIVER_NAME);
 		pr_warn("Failed to register Goodix fingerprint driver: %d\n",
 			status);
 		return status;
@@ -956,7 +1048,7 @@ static int __init gf_init(void)
 	if (status) {
 		platform_driver_unregister(&gf_driver);
 		class_destroy(gf_class);
-		unregister_chrdev(SPIDEV_MAJOR, gf_driver.driver.name);
+		unregister_chrdev(SPIDEV_MAJOR, CHRD_DRIVER_NAME);
 		return status;
 	}
 #endif
@@ -975,7 +1067,7 @@ static void __exit gf_exit(void)
 	spi_unregister_driver(&gf_driver);
 #endif
 	class_destroy(gf_class);
-	unregister_chrdev(SPIDEV_MAJOR, gf_driver.driver.name);
+	unregister_chrdev(SPIDEV_MAJOR, CHRD_DRIVER_NAME);
 }
 module_exit(gf_exit);
 
