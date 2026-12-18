@@ -1123,6 +1123,18 @@ static int icnss_driver_event_server_arrive(void *data)
 	wlfw_dynamic_feature_mask_send_sync_msg(penv,
 						dynamic_feature_mask);
 
+	/* Firmware does not send MSA_READY_IND, we should download BDF and
+	 * send the cal report directly after server bring-up.
+	 */
+	ret = wlfw_bdf_download_send_sync_msg(penv);
+	if (ret < 0) {
+		icnss_pr_err("BDF download failed: %d\n", ret);
+	} else {
+		ret = wlfw_cal_report_send_sync_msg(penv);
+		if (ret < 0)
+			icnss_pr_err("cal report failed: %d\n", ret);
+	}
+
 	if (!penv->fw_error_fatal_irq)
 		register_fw_error_notifications(&penv->pdev->dev);
 

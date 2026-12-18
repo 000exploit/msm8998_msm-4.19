@@ -12,6 +12,7 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/firmware.h>
 #include <linux/etherdevice.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
@@ -427,6 +428,168 @@ out:
 	kfree(resp);
 	kfree(req);
 	priv->stats.cap_err++;
+	return ret;
+}
+
+static int wlfw_get_bdf_file_name(struct icnss_priv *priv, char *filename,
+				  size_t len)
+{
+	if (priv->board_id == 0xFF)
+		snprintf(filename, len, "bdwlan.bin");
+	else if (priv->board_id < 0xFF)
+		snprintf(filename, len, "bdwlan.b%02x", priv->board_id);
+	else
+		snprintf(filename, len, "bdwlan.%02x.b%02x",
+			 (priv->board_id >> 8) & 0xFF, priv->board_id & 0xFF);
+	return 0;
+}
+
+int wlfw_bdf_download_send_sync_msg(struct icnss_priv *priv)
+{
+	struct wlfw_bdf_download_req_msg_v01 *req;
+	struct wlfw_bdf_download_resp_msg_v01 *resp;
+	struct qmi_txn txn;
+	const struct firmware *fw = NULL;
+	const u8 *data;
+	unsigned int remaining;
+	char filename[32];
+	int ret;
+
+	if (!priv)
+		return -ENODEV;
+
+	req = kzalloc(sizeof(*req), GFP_KERNEL);
+	if (!req)
+		return -ENOMEM;
+	resp = kzalloc(sizeof(*resp), GFP_KERNEL);
+	if (!resp) {
+		kfree(req);
+		return -ENOMEM;
+	}
+
+	wlfw_get_bdf_file_name(priv, filename, sizeof(filename));
+	ret = request_firmware(&fw, filename, &priv->pdev->dev);
+	if (ret) {
+		icnss_pr_err("Failed to load BDF: %s (%d), trying generic bdwlan.bin\n",
+			     filename, ret);
+		ret = request_firmware(&fw, "bdwlan.bin", &priv->pdev->dev);
+		if (ret) {
+			icnss_pr_err("Failed to load generic BDF: %d\n", ret);
+			goto out;
+		}
+	}
+
+	icnss_pr_info("Downloading BDF %s, size %zu, board_id 0x%x\n",
+		      filename, fw->size, priv->board_id);
+	data = fw->data;
+	remaining = fw->size;
+	req->valid = 1;
+	req->file_id_valid = 1;
+	req->file_id = 0;
+	req->total_size_valid = 1;
+	req->total_size = fw->size;
+
+	while (remaining) {
+		req->seg_id_valid = 1;
+		req->seg_id = (fw->size - remaining) / QMI_WLFW_MAX_DATA_SIZE_V01;
+		req->data_valid = 1;
+		if (remaining > QMI_WLFW_MAX_DATA_SIZE_V01) {
+			req->data_len = QMI_WLFW_MAX_DATA_SIZE_V01;
+			req->end = 0;
+		} else {
+			req->data_len = remaining;
+			req->end = 1;
+		}
+		req->end_valid = 1;
+		memcpy(req->data, data, req->data_len);
+
+		ret = qmi_txn_init(&priv->qmi, &txn,
+				   wlfw_bdf_download_resp_msg_v01_ei, resp);
+		if (ret < 0)
+			goto out;
+		ret = qmi_send_request(&priv->qmi, NULL, &txn,
+				       QMI_WLFW_BDF_DOWNLOAD_REQ_V01,
+				       WLFW_BDF_DOWNLOAD_REQ_MSG_V01_MAX_MSG_LEN,
+				       wlfw_bdf_download_req_msg_v01_ei, req);
+		if (ret < 0) {
+			qmi_txn_cancel(&txn);
+			icnss_pr_err("Failed to send BDF segment: %d\n", ret);
+			goto out;
+		}
+		ret = qmi_txn_wait(&txn, WLFW_TIMEOUT);
+		if (ret < 0) {
+			icnss_pr_err("BDF segment resp wait failed: %d\n", ret);
+			goto out;
+		}
+		if (resp->resp.result != QMI_RESULT_SUCCESS_V01 &&
+		    !(req->end && resp->resp.result == QMI_ERR_MALFORMED_MSG_V01)) {
+			icnss_pr_err("BDF download rejected: result %d error %d\n",
+				     resp->resp.result, resp->resp.error);
+			ret = -EIO;
+			goto out;
+		}
+		remaining -= req->data_len;
+		data += req->data_len;
+	}
+	icnss_pr_info("BDF download completed, %zu bytes\n", fw->size);
+	ret = 0;
+out:
+	if (fw)
+		release_firmware(fw);
+	kfree(resp);
+	kfree(req);
+	return ret;
+}
+
+int wlfw_cal_report_send_sync_msg(struct icnss_priv *priv)
+{
+	struct wlfw_cal_report_req_msg_v01 *req;
+	struct wlfw_cal_report_resp_msg_v01 *resp;
+	struct qmi_txn txn;
+	int ret;
+
+	if (!priv)
+		return -ENODEV;
+
+	req = kzalloc(sizeof(*req), GFP_KERNEL);
+	if (!req)
+		return -ENOMEM;
+	resp = kzalloc(sizeof(*resp), GFP_KERNEL);
+	if (!resp) {
+		kfree(req);
+		return -ENOMEM;
+	}
+	req->meta_data_len = 0;
+
+	ret = qmi_txn_init(&priv->qmi, &txn,
+			   wlfw_cal_report_resp_msg_v01_ei, resp);
+	if (ret < 0)
+		goto out;
+	ret = qmi_send_request(&priv->qmi, NULL, &txn,
+			       QMI_WLFW_CAL_REPORT_REQ_V01,
+			       WLFW_CAL_REPORT_REQ_MSG_V01_MAX_MSG_LEN,
+			       wlfw_cal_report_req_msg_v01_ei, req);
+	if (ret < 0) {
+		qmi_txn_cancel(&txn);
+		icnss_pr_err("Failed to send cal report req: %d\n", ret);
+		goto out;
+	}
+	ret = qmi_txn_wait(&txn, WLFW_TIMEOUT);
+	if (ret < 0) {
+		icnss_pr_err("cal report resp wait failed: %d\n", ret);
+		goto out;
+	}
+	if (resp->resp.result != QMI_RESULT_SUCCESS_V01) {
+		icnss_pr_err("cal report rejected: result %d error %d\n",
+			     resp->resp.result, resp->resp.error);
+		ret = -EIO;
+		goto out;
+	}
+	icnss_pr_info("cal report sent\n");
+	ret = 0;
+out:
+	kfree(resp);
+	kfree(req);
 	return ret;
 }
 

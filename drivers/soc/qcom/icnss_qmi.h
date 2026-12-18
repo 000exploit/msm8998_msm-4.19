@@ -29,6 +29,14 @@ static inline int wlfw_cap_send_sync_msg(struct icnss_priv *priv)
 {
 	return 0;
 }
+static inline int wlfw_bdf_download_send_sync_msg(struct icnss_priv *priv)
+{
+	return 0;
+}
+static inline int wlfw_cal_report_send_sync_msg(struct icnss_priv *priv)
+{
+	return 0;
+}
 static inline int wlfw_dynamic_feature_mask_send_sync_msg(
 		struct icnss_priv *priv, uint64_t dynamic_feature_mask)
 {
@@ -97,6 +105,8 @@ int icnss_connect_to_fw_server(struct icnss_priv *priv, void *data);
 int wlfw_msa_mem_info_send_sync_msg(struct icnss_priv *priv);
 int wlfw_msa_ready_send_sync_msg(struct icnss_priv *priv);
 int wlfw_cap_send_sync_msg(struct icnss_priv *priv);
+int wlfw_bdf_download_send_sync_msg(struct icnss_priv *priv);
+int wlfw_cal_report_send_sync_msg(struct icnss_priv *priv);
 int icnss_qmi_pin_connect_result_ind(struct icnss_priv *priv,
 					void *msg, unsigned int msg_len);
 int wlfw_dynamic_feature_mask_send_sync_msg(struct icnss_priv *priv,
