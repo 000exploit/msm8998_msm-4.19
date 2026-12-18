@@ -13,6 +13,10 @@ config FINGERPRINT_DETECT
 	tristate "OnePlus fingerprint sensor detection support"
 	depends on SPI_MASTER
 
+config FINGERPRINT_FPC
+	tristate "FPC1020 fingerprint sensor support"
+	depends on SPI_MASTER
+
 config FINGERPRINT_GOODIX
 	tristate "Goodix fingerprint sensor support"
 	depends on SPI_MASTER
