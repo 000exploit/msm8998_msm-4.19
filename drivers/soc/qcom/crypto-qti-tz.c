@@ -15,6 +15,7 @@
 
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/string.h>
 #include <asm/cacheflush.h>
 #include <crypto/ice.h>
 #include <soc/qcom/scm.h>
@@ -30,12 +31,21 @@ static bool crypto_qti_legacy_tz(void)
 	return of_machine_is_compatible("qcom,msm8998");
 }
 
+static void crypto_qti_shm_clear(struct qtee_shm *shm)
+{
+	if (!shm->vaddr)
+		return;
+
+	memzero_explicit(shm->vaddr, shm->size);
+	dmac_flush_range(shm->vaddr, shm->vaddr + shm->size);
+}
+
 static int crypto_qti_program_key_legacy(const struct blk_crypto_key *key,
 					 unsigned int slot)
 {
 	struct scm_desc desc = {0};
-	struct qtee_shm shm;
-	int i, err;
+	struct qtee_shm shm = {0};
+	int i, err, disable_err;
 
 	if (key->is_hw_wrapped || key->size != 64)
 		return -EINVAL;
@@ -49,7 +59,12 @@ static int crypto_qti_program_key_legacy(const struct blk_crypto_key *key,
 		__cpu_to_be32s((u32 *)shm.vaddr + i);
 	dmac_flush_range(shm.vaddr, shm.vaddr + key->size);
 
-	qcom_ice_setup_ice_hw("ufs", true);
+	err = qcom_ice_setup_ice_hw("ufs", true);
+	if (err) {
+		pr_err("%s: ICE enable failed: %d slot %u\n",
+		       __func__, err, slot);
+		goto out;
+	}
 
 	desc.arginfo = TZ_SYSCALL_CREATE_PARAM_ID_5(
 		TZ_SYSCALL_PARAM_TYPE_VAL,
@@ -69,7 +84,16 @@ static int crypto_qti_program_key_legacy(const struct blk_crypto_key *key,
 		pr_err("%s: SCM call Error: 0x%x slot %u\n",
 		       __func__, err, slot);
 
-	qcom_ice_setup_ice_hw("ufs", false);
+	disable_err = qcom_ice_setup_ice_hw("ufs", false);
+	if (disable_err) {
+		pr_err("%s: ICE disable failed: %d slot %u\n",
+		       __func__, disable_err, slot);
+		if (!err)
+			err = disable_err;
+	}
+
+out:
+	crypto_qti_shm_clear(&shm);
 	qtee_shmbridge_free_shm(&shm);
 	return err;
 }
@@ -88,7 +112,7 @@ int crypto_qti_program_key(struct crypto_vops_qti_entry *ice_entry,
 	union {
 		u8 bytes[BLK_CRYPTO_MAX_WRAPPED_KEY_SIZE];
 		u32 words[BLK_CRYPTO_MAX_WRAPPED_KEY_SIZE / sizeof(u32)];
-	} key_new;
+	} key_new = {0};
 
 	if (crypto_qti_legacy_tz())
 		return crypto_qti_program_key_legacy(key, slot);
@@ -106,6 +130,7 @@ int crypto_qti_program_key(struct crypto_vops_qti_entry *ice_entry,
 	}
 
 	memcpy(tzbuf, key_new.bytes, key->size);
+	memzero_explicit(&key_new, sizeof(key_new));
 	dmac_flush_range(tzbuf, tzbuf + key->size);
 
 	smc_id = TZ_ES_CONFIG_SET_ICE_KEY_CE_TYPE_ID;
@@ -123,6 +148,7 @@ int crypto_qti_program_key(struct crypto_vops_qti_entry *ice_entry,
 		pr_err("%s:SCM call Error: 0x%x slot %d\n",
 				__func__, err, slot);
 
+	crypto_qti_shm_clear(&shm);
 	qtee_shmbridge_free_shm(&shm);
 
 	return err;
@@ -136,7 +162,15 @@ int crypto_qti_invalidate_key(
 	struct scm_desc desc = {0};
 
 	if (crypto_qti_legacy_tz()) {
-		qcom_ice_setup_ice_hw("ufs", true);
+		int disable_err;
+
+		err = qcom_ice_setup_ice_hw("ufs", true);
+		if (err) {
+			pr_err("%s: ICE enable failed: %d slot %u\n",
+			       __func__, err, slot);
+			return err;
+		}
+
 		desc.arginfo = TZ_SYSCALL_CREATE_PARAM_ID_1(
 			TZ_SYSCALL_PARAM_TYPE_VAL);
 		desc.args[0] = slot + 2;
@@ -145,7 +179,14 @@ int crypto_qti_invalidate_key(
 		if (err)
 			pr_err("%s: SCM call Error: 0x%x slot %u\n",
 			       __func__, err, slot);
-		qcom_ice_setup_ice_hw("ufs", false);
+
+		disable_err = qcom_ice_setup_ice_hw("ufs", false);
+		if (disable_err) {
+			pr_err("%s: ICE disable failed: %d slot %u\n",
+			       __func__, disable_err, slot);
+			if (!err)
+				err = disable_err;
+		}
 		return err;
 	}
 
@@ -166,7 +207,7 @@ int crypto_qti_tz_raw_secret(const u8 *wrapped_key,
 			     unsigned int secret_size)
 {
 	int err = 0;
-	struct qtee_shm shm_key, shm_secret;
+	struct qtee_shm shm_key = {0}, shm_secret = {0};
 	uint32_t smc_id = 0;
 
 	struct scm_desc desc = {0};
@@ -177,8 +218,11 @@ int crypto_qti_tz_raw_secret(const u8 *wrapped_key,
 		return -ENOMEM;
 
 	err = qtee_shmbridge_allocate_shm(secret_size, &shm_secret);
-	if (err)
+	if (err) {
+		crypto_qti_shm_clear(&shm_key);
+		qtee_shmbridge_free_shm(&shm_key);
 		return -ENOMEM;
+	}
 
 	tzbuf_key = shm_key.vaddr;
 	memcpy(tzbuf_key, wrapped_key, wrapped_key_size);
@@ -196,13 +240,16 @@ int crypto_qti_tz_raw_secret(const u8 *wrapped_key,
 
 	err = scm_call2_noretry(smc_id, &desc);
 	if (err) {
-		pr_err("%s failed to retrieve raw secret\n", __func__, err);
-		return err;
+		pr_err("%s failed to retrieve raw secret: %d\n", __func__, err);
+		goto out;
 	}
 
 	dmac_inv_range(shm_secret.vaddr, shm_secret.vaddr + secret_size);
 	memcpy(secret, shm_secret.vaddr, secret_size);
 
+out:
+	crypto_qti_shm_clear(&shm_key);
+	crypto_qti_shm_clear(&shm_secret);
 	qtee_shmbridge_free_shm(&shm_key);
 	qtee_shmbridge_free_shm(&shm_secret);
 
