@@ -13,6 +13,7 @@
 #include "msm8998-sde-display.dtsi"
 #include "dsi-panel-samsung-s6e3fc1-cmd.dtsi"
 #include "msm8998-audio.dtsi"
+#include "msm8998-pcie.dtsi"
 
 / {
 	qcom,msm-id = <292 0x20001>;

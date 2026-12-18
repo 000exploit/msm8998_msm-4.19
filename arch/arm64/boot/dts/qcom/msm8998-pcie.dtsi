@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * PCIe controller for MSM8998, values from the OnePlus 5/5T 4.4 tree.
+ */
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/clock/qcom,gcc-msm8998.h>
+#include <dt-bindings/clock/qcom,rpmcc.h>
+#include <dt-bindings/msm/msm-bus-ids.h>
+
+&soc {
+	pcie0: qcom,pcie@01c00000 {
+		compatible = "qcom,pci-msm";
+		cell-index = <0>;
+
+		reg = <0x1c00000 0x2000>,
+		      <0x1c06000 0x1000>,
+		      <0x1b000000 0xf1d>,
+		      <0x1b000f20 0xa8>,
+		      <0x1b100000 0x100000>,
+		      <0x1b200000 0x100000>,
+		      <0x1b300000 0xd00000>;
+
+		reg-names = "parf", "phy", "dm_core", "elbi",
+				"conf", "io", "bars";
+
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges = <0x01000000 0x0 0x1b200000 0x1b200000 0x0 0x100000>,
+			<0x02000000 0x0 0x1b300000 0x1b300000 0x0 0xd00000>;
+		interrupt-parent = <&pcie0>;
+		interrupts = <0 1 2 3 4 5>;
+		#interrupt-cells = <1>;
+		interrupt-map-mask = <0 0 0 0xffffffff>;
+		interrupt-map = <0 0 0 0 &intc GIC_SPI 405 IRQ_TYPE_LEVEL_HIGH
+				0 0 0 1 &intc GIC_SPI 135 IRQ_TYPE_LEVEL_HIGH
+				0 0 0 2 &intc GIC_SPI 136 IRQ_TYPE_LEVEL_HIGH
+				0 0 0 3 &intc GIC_SPI 138 IRQ_TYPE_LEVEL_HIGH
+				0 0 0 4 &intc GIC_SPI 139 IRQ_TYPE_LEVEL_HIGH
+				0 0 0 5 &intc GIC_SPI 278 IRQ_TYPE_LEVEL_HIGH>;
+
+		interrupt-names = "int_msi", "int_a", "int_b", "int_c",
+				"int_d", "int_global_int";
+
+		qcom,phy-sequence = <0x804 0x01 0x00
+					0x034 0x14 0x00
+					0x138 0x30 0x00
+					0x048 0x0f 0x00
+					0x15c 0x06 0x00
+					0x090 0x01 0x00
+					0x088 0x20 0x00
+					0x0f0 0x00 0x00
+					0x0f8 0x01 0x00
+					0x0f4 0xc9 0x00
+					0x11c 0xff 0x00
+					0x120 0x3f 0x00
+					0x164 0x01 0x00
+					0x154 0x00 0x00
+					0x148 0x0a 0x00
+					0x05C 0x19 0x00
+					0x038 0x90 0x00
+					0x0b0 0x82 0x00
+					0x0c0 0x03 0x00
+					0x0bc 0x55 0x00
+					0x0b8 0x55 0x00
+					0x0a0 0x00 0x00
+					0x09c 0x0d 0x00
+					0x098 0x04 0x00
+					0x13c 0x00 0x00
+					0x060 0x08 0x00
+					0x068 0x16 0x00
+					0x070 0x34 0x00
+					0x15c 0x06 0x00
+					0x138 0x33 0x00
+					0x03c 0x02 0x00
+					0x040 0x0e 0x00
+					0x080 0x04 0x00
+					0x0dc 0x00 0x00
+					0x0d8 0x3f 0x00
+					0x00c 0x09 0x00
+					0x010 0x01 0x00
+					0x01c 0x40 0x00
+					0x020 0x01 0x00
+					0x014 0x02 0x00
+					0x018 0x00 0x00
+					0x024 0x7e 0x00
+					0x028 0x15 0x00
+					0x244 0x02 0x00
+					0x2a4 0x12 0x00
+					0x260 0x10 0x00
+					0x28c 0x06 0x00
+					0x504 0x03 0x00
+					0x500 0x10 0x00
+					0x50c 0x14 0x00
+					0x4d4 0x0a 0x00
+					0x4d8 0x04 0x00
+					0x4dc 0x1a 0x00
+					0x434 0x4b 0x00
+					0x414 0x04 0x00
+					0x40c 0x04 0x00
+					0x4f8 0x00 0x00
+					0x4fc 0x80 0x00
+					0x51c 0x40 0x00
+					0x444 0x71 0x00
+					0x43c 0x40 0x00
+					0x854 0x04 0x00
+					0x62c 0x52 0x00
+					0x9ac 0x00 0x00
+					0x8a0 0x01 0x00
+					0x9e0 0x00 0x00
+					0x9dc 0x20 0x00
+					0x9a8 0x00 0x00
+					0x8a4 0x01 0x00
+					0x8a8 0x73 0x00
+					0x9d8 0xaa 0x00
+					0x9b0 0x03 0x00
+					0x804 0x03 0x00
+					0x800 0x00 0x00
+					0x808 0x03 0x00>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&pcie0_clkreq_default
+			&pcie0_perst_default
+			&pcie0_wake_default>;
+		pinctrl-1 = <&pcie0_clkreq_default
+			&pcie0_perst_default
+			&pcie0_wake_sleep>;
+
+		perst-gpio = <&tlmm 35 0>;
+		wake-gpio = <&tlmm 37 0>;
+
+		gdsc-vdd-supply = <&gdsc_pcie_0>;
+		vreg-1p8-supply = <&vreg_l2a_1p2>;
+		vreg-0p9-supply = <&vreg_l1a_0p875>;
+		vreg-cx-supply = <&vreg_s1a_cx>;
+
+		qcom,vreg-1p8-voltage-level = <1200000 1200000 24000>;
+		qcom,vreg-0p9-voltage-level = <880000 880000 24000>;
+
+		qcom,ep-latency = <10>;
+
+		/* enumerate during probe so the controller/PHY path is exercised */
+		qcom,boot-option = <0x0>;
+
+		linux,pci-domain = <0>;
+
+		msi-parent = <&pcie0_msi>;
+
+		qcom,pcie-phy-ver = <0x20>;
+		/* PCIE_N_PCS_STATUS(0): PCS_BASE(0x800) + 0x174, BIT(6) */
+		qcom,phy-status-offset = <0x974>;
+		qcom,phy-status-bit = <6>;
+		qcom,use-19p2mhz-aux-clk;
+
+		qcom,smmu-sid-base = <0x1480>;
+
+		qcom,msm-bus,name = "pcie0";
+		qcom,msm-bus,num-cases = <2>;
+		qcom,msm-bus,num-paths = <1>;
+		qcom,msm-bus,vectors-KBps =
+				<MSM_BUS_MASTER_PCIE MSM_BUS_SLAVE_PCIE_0 0 0>,
+				<MSM_BUS_MASTER_PCIE MSM_BUS_SLAVE_PCIE_0 500 800>;
+
+		clocks = <&clock_gcc GCC_PCIE_0_PIPE_CLK>,
+			<&clock_rpmcc RPM_SMD_LN_BB_CLK1>,
+			<&clock_gcc GCC_PCIE_0_AUX_CLK>,
+			<&clock_gcc GCC_PCIE_0_CFG_AHB_CLK>,
+			<&clock_gcc GCC_PCIE_0_MSTR_AXI_CLK>,
+			<&clock_gcc GCC_PCIE_0_SLV_AXI_CLK>,
+			<&clock_gcc GCC_PCIE_CLKREF_CLK>;
+
+		clock-names = "pcie_0_pipe_clk", "pcie_0_ref_clk_src",
+				"pcie_0_aux_clk", "pcie_0_cfg_ahb_clk",
+				"pcie_0_mstr_axi_clk", "pcie_0_slv_axi_clk",
+				"pcie_0_ldo";
+
+		max-clock-frequency-hz = <0>, <0>, <19200000>,
+					<0>, <0>, <0>, <0>, <0>, <0>,
+					<0>, <0>, <0>, <0>, <0>, <0>;
+
+		resets = <&clock_gcc GCC_PCIE_PHY_BCR>,
+			 <&clock_gcc GCC_PCIE_0_PHY_BCR>;
+
+		reset-names = "pcie_phy_reset",
+				"pcie_0_phy_reset";
+	};
+
+	pcie0_msi: qcom,pcie0_msi@17a00040 {
+		compatible = "qcom,pci-msi";
+		msi-controller;
+		reg = <0x17a00040 0x0>;
+		interrupt-parent = <&intc>;
+		interrupts = <GIC_SPI 576 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 577 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 578 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 579 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 580 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 581 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 582 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 583 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 584 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 585 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 586 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 587 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 588 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 589 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 590 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 591 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 592 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 593 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 594 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 595 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 596 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 597 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 598 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 599 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 600 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 601 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 602 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 603 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 604 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 605 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 606 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SPI 607 IRQ_TYPE_EDGE_RISING>;
+	};
+};
+
+&tlmm {
+	pcie0_clkreq_default: pcie0-clkreq-default-state {
+		pins = "gpio36";
+		function = "pci_e0";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	pcie0_perst_default: pcie0-perst-default-state {
+		pins = "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	pcie0_wake_default: pcie0-wake-default-state {
+		pins = "gpio37";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	pcie0_wake_sleep: pcie0-wake-sleep-state {
+		pins = "gpio37";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+};
+
+&gdsc_pcie_0 {
+	status = "okay";
+};
