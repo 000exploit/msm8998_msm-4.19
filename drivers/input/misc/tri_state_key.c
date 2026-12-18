@@ -26,6 +26,7 @@ struct tri_state_key {
 	struct switch_dev sdev;
 	int gpio[3];
 	int irq[3];
+	bool wake_enabled[3];
 	int retries;
 	struct delayed_work work;
 };
@@ -36,6 +37,8 @@ static int tri_state_key_read(struct tri_state_key *tsk)
 	int k1 = gpio_get_value_cansleep(tsk->gpio[1]);
 	int k2 = gpio_get_value_cansleep(tsk->gpio[2]);
 
+	if (k0 < 0 || k1 < 0 || k2 < 0)
+		return -EINVAL;
 	if ((!k0 + !k1 + !k2) != 1)
 		return -EAGAIN;
 	if (!k0)
@@ -82,6 +85,7 @@ static int tri_state_key_probe(struct platform_device *pdev)
 	struct tri_state_key *tsk;
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *active;
+	bool irq_requested[3] = { false };
 	int i, ret;
 
 	tsk = devm_kzalloc(dev, sizeof(*tsk), GFP_KERNEL);
@@ -90,6 +94,7 @@ static int tri_state_key_probe(struct platform_device *pdev)
 
 	tsk->dev = dev;
 	tsk->sdev.name = DRV_NAME;
+	INIT_DELAYED_WORK(&tsk->work, tri_state_key_work);
 	platform_set_drvdata(pdev, tsk);
 
 	pinctrl = devm_pinctrl_get(dev);
@@ -130,19 +135,6 @@ static int tri_state_key_probe(struct platform_device *pdev)
 		tsk->irq[i] = gpio_to_irq(tsk->gpio[i]);
 		if (tsk->irq[i] < 0)
 			return tsk->irq[i];
-
-		ret = devm_request_irq(dev, tsk->irq[i], tri_state_key_irq,
-				       IRQF_TRIGGER_RISING |
-				       IRQF_TRIGGER_FALLING,
-				       irq_names[i], tsk);
-		if (ret) {
-			dev_err(dev, "failed to request irq: %d\n", ret);
-			return ret;
-		}
-
-		if (enable_irq_wake(tsk->irq[i]))
-			dev_dbg(dev, "wakeup not supported for irq %d\n",
-				tsk->irq[i]);
 	}
 
 	ret = switch_dev_register(&tsk->sdev);
@@ -151,10 +143,40 @@ static int tri_state_key_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	INIT_DELAYED_WORK(&tsk->work, tri_state_key_work);
+	for (i = 0; i < 3; i++) {
+		ret = devm_request_irq(dev, tsk->irq[i], tri_state_key_irq,
+				       IRQF_TRIGGER_RISING |
+				       IRQF_TRIGGER_FALLING,
+				       irq_names[i], tsk);
+		if (ret) {
+			dev_err(dev, "failed to request irq: %d\n", ret);
+			goto err_irq;
+		}
+		irq_requested[i] = true;
+
+		if (!enable_irq_wake(tsk->irq[i]))
+			tsk->wake_enabled[i] = true;
+		else
+			dev_dbg(dev, "wakeup not supported for irq %d\n",
+				tsk->irq[i]);
+	}
+
 	schedule_delayed_work(&tsk->work, msecs_to_jiffies(200));
 
 	return 0;
+
+err_irq:
+	for (i = 0; i < 3; i++) {
+		if (irq_requested[i])
+			disable_irq(tsk->irq[i]);
+		if (tsk->wake_enabled[i]) {
+			disable_irq_wake(tsk->irq[i]);
+			tsk->wake_enabled[i] = false;
+		}
+	}
+	cancel_delayed_work_sync(&tsk->work);
+	switch_dev_unregister(&tsk->sdev);
+	return ret;
 }
 
 static int tri_state_key_remove(struct platform_device *pdev)
@@ -162,9 +184,14 @@ static int tri_state_key_remove(struct platform_device *pdev)
 	struct tri_state_key *tsk = platform_get_drvdata(pdev);
 	int i;
 
+	for (i = 0; i < 3; i++) {
+		disable_irq(tsk->irq[i]);
+		if (tsk->wake_enabled[i]) {
+			disable_irq_wake(tsk->irq[i]);
+			tsk->wake_enabled[i] = false;
+		}
+	}
 	cancel_delayed_work_sync(&tsk->work);
-	for (i = 0; i < 3; i++)
-		disable_irq_wake(tsk->irq[i]);
 	switch_dev_unregister(&tsk->sdev);
 
 	return 0;
