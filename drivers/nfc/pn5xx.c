@@ -63,6 +63,7 @@
 #include <linux/signal.h>
 #include <linux/workqueue.h>
 #include <linux/timer.h>
+#include <linux/kref.h>
 #include <linux/clk.h>
 #include "pn5xx.h"
 
@@ -100,6 +101,9 @@ struct pn544_dev    {
     unsigned int        secure_timer_cnt;
     struct workqueue_struct *pSecureTimerCbWq;
     struct work_struct wq_task;
+    struct timer_list secure_timer;
+    struct kref refcount;
+    bool shutting_down;
     const char *clk_src_name;
 #ifdef CLOCK_CTRL
     struct clk          *s_clk;
@@ -113,18 +117,18 @@ struct hw_type_info hw_info;
 #endif
 static bool  sIsWakeLocked = false;
 #endif
-static struct pn544_dev *pn544_dev;
 static struct semaphore ese_access_sema;
 static struct semaphore svdd_sync_onoff_sema;
 static struct completion dwp_onoff_sema;
-static struct timer_list secure_timer;
 static void release_ese_lock(p61_access_state_t  p61_current_state);
 int get_ese_lock(p61_access_state_t  p61_current_state, int timeout);
-static long set_jcop_download_state(unsigned long arg);
-static long start_seccure_timer(unsigned long timer_value);
+static long set_jcop_download_state(struct pn544_dev *pn544_dev,
+        unsigned long arg);
+static long start_seccure_timer(struct pn544_dev *pn544_dev,
+        unsigned long timer_value);
 static long secure_timer_operation(struct pn544_dev *pn544_dev, unsigned long arg);
 #if HWINFO
-static void check_hw_info(void);
+static void check_hw_info(struct pn544_dev *pn544_dev);
 #endif
 #define SECURE_TIMER_WORK_QUEUE "SecTimerCbWq"
 
@@ -174,12 +178,21 @@ static ssize_t pn544_dev_read(struct file *filp, char __user *buf,
     char tmp[MAX_BUFFER_SIZE];
     int ret;
 
+    if (!pn544_dev)
+        return -ENODEV;
+    if (READ_ONCE(pn544_dev->shutting_down))
+        return -ENODEV;
+
     if (count > MAX_BUFFER_SIZE)
         count = MAX_BUFFER_SIZE;
 
     //pr_debug("%s : reading   %zu bytes.\n", __func__, count);
 
     mutex_lock(&pn544_dev->read_mutex);
+    if (READ_ONCE(pn544_dev->shutting_down)) {
+        ret = -ENODEV;
+        goto fail;
+    }
 
     if (!gpio_get_value(pn544_dev->irq_gpio)) {
         if (filp->f_flags & O_NONBLOCK) {
@@ -193,12 +206,17 @@ static ssize_t pn544_dev_read(struct file *filp, char __user *buf,
             //enable_irq_wake(pn544_dev->client->irq);
             ret = wait_event_interruptible(
                     pn544_dev->read_wq,
-                    !pn544_dev->irq_enabled);
+                    !pn544_dev->irq_enabled ||
+                    READ_ONCE(pn544_dev->shutting_down));
 
             pn544_disable_irq(pn544_dev);
 
             if (ret)
                 goto fail;
+            if (READ_ONCE(pn544_dev->shutting_down)) {
+                ret = -ENODEV;
+                goto fail;
+            }
 
             if (gpio_get_value(pn544_dev->irq_gpio))
                 break;
@@ -250,6 +268,10 @@ static ssize_t pn544_dev_write(struct file *filp, const char __user *buf,
     int ret;
 
     pn544_dev = filp->private_data;
+    if (!pn544_dev)
+        return -ENODEV;
+    if (READ_ONCE(pn544_dev->shutting_down))
+        return -ENODEV;
 
     if (count > MAX_BUFFER_SIZE)
         count = MAX_BUFFER_SIZE;
@@ -260,6 +282,9 @@ static ssize_t pn544_dev_write(struct file *filp, const char __user *buf,
     }
 
     //pr_debug("%s : writing %zu bytes.\n", __func__, count);
+    if (READ_ONCE(pn544_dev->shutting_down))
+        return -ENODEV;
+
     /* Write data */
     ret = i2c_master_send(pn544_dev->client, tmp, count);
     if (ret != count) {
@@ -408,11 +433,25 @@ static int release_dwpOnOff_wait(void)
     return 0;
 }
 
+static void pn544_dev_free(struct kref *ref)
+{
+    struct pn544_dev *pn544_dev = container_of(ref, struct pn544_dev, refcount);
+
+    mutex_destroy(&pn544_dev->read_mutex);
+    mutex_destroy(&pn544_dev->p61_state_mutex);
+    kfree(pn544_dev);
+}
+
 static int pn544_dev_open(struct inode *inode, struct file *filp)
 {
     struct pn544_dev *pn544_dev = container_of(filp->private_data,
             struct pn544_dev,
             pn544_device);
+
+    if (READ_ONCE(pn544_dev->shutting_down))
+        return -ENODEV;
+    if (!kref_get_unless_zero(&pn544_dev->refcount))
+        return -ENODEV;
 
     filp->private_data = pn544_dev;
 
@@ -421,7 +460,17 @@ static int pn544_dev_open(struct inode *inode, struct file *filp)
     return 0;
 }
 
-static int set_nfc_pid(unsigned long arg)
+static int pn544_dev_release(struct inode *inode, struct file *filp)
+{
+    struct pn544_dev *pn544_dev = filp->private_data;
+
+    if (pn544_dev)
+        kref_put(&pn544_dev->refcount, pn544_dev_free);
+
+    return 0;
+}
+
+static int set_nfc_pid(struct pn544_dev *pn544_dev, unsigned long arg)
 {
     pr_debug("%s : The NFC Service PID is %ld\n", __func__, arg);
     pn544_dev->nfc_service_pid = arg;
@@ -431,7 +480,14 @@ static int set_nfc_pid(unsigned long arg)
 long  pn544_dev_ioctl(struct file *filp, unsigned int cmd,
         unsigned long arg)
 {
+    struct pn544_dev *pn544_dev = filp->private_data;
+
     pr_debug("%s :enter cmd = %u, arg = %ld\n", __func__, cmd, arg);
+
+    if (!pn544_dev)
+        return -ENODEV;
+    if (READ_ONCE(pn544_dev->shutting_down))
+        return -ENODEV;
 
     /* Free pass autobahn area, not protected. Use it carefullly. START */
     switch(cmd)
@@ -443,7 +499,7 @@ long  pn544_dev_ioctl(struct file *filp, unsigned int cmd,
             return release_svdd_wait();
         break;
         case P544_SET_NFC_SERVICE_PID:
-            return set_nfc_pid(arg);
+            return set_nfc_pid(pn544_dev, arg);
         break;
         case P544_REL_DWPONOFF_WAIT:
             return release_dwpOnOff_wait();
@@ -454,6 +510,10 @@ long  pn544_dev_ioctl(struct file *filp, unsigned int cmd,
     /* Free pass autobahn area, not protected. Use it carefullly. END */
 
     p61_access_lock(pn544_dev);
+    if (READ_ONCE(pn544_dev->shutting_down)) {
+        p61_access_unlock(pn544_dev);
+        return -ENODEV;
+    }
     switch (cmd) {
     case PN544_SET_PWR:
     {
@@ -837,7 +897,7 @@ long  pn544_dev_ioctl(struct file *filp, unsigned int cmd,
     case PN544_SET_DWNLD_STATUS:
     {
         long ret;
-        ret = set_jcop_download_state(arg);
+        ret = set_jcop_download_state(pn544_dev, arg);
         if(ret < 0)
         {
             p61_access_unlock(pn544_dev);
@@ -970,10 +1030,20 @@ EXPORT_SYMBOL(pn544_dev_ioctl);
 
 static void secure_timer_workqueue(struct work_struct *Wq)
 {
+  struct pn544_dev *pn544_dev = container_of(Wq, struct pn544_dev, wq_task);
   p61_access_state_t current_state = P61_STATE_INVALID;
+
+  if (READ_ONCE(pn544_dev->shutting_down))
+      return;
+
   pr_debug("secure_timer_callback: called (%lu)\n", jiffies);
   /* Locking the critical section: ESE_PWR_OFF to allow eSE to shutdown peacefully :: START */
-  get_ese_lock(P61_STATE_WIRED, MAX_ESE_ACCESS_TIME_OUT_MS);
+  if (get_ese_lock(P61_STATE_WIRED, MAX_ESE_ACCESS_TIME_OUT_MS))
+      return;
+  if (READ_ONCE(pn544_dev->shutting_down)) {
+      release_ese_lock(P61_STATE_WIRED);
+      return;
+  }
   p61_update_access_state(pn544_dev, P61_STATE_SECURE_MODE, false);
   p61_get_access_state(pn544_dev, &current_state);
 
@@ -997,30 +1067,27 @@ static void secure_timer_workqueue(struct work_struct *Wq)
 
 static void secure_timer_callback(struct timer_list *timer)
 {
-    /* Flush and push the timer callback event to the bottom half(work queue)
-    to be executed later, at a safer time */
-    flush_workqueue(pn544_dev->pSecureTimerCbWq);
+    struct pn544_dev *pn544_dev = from_timer(pn544_dev, timer, secure_timer);
+
+    if (READ_ONCE(pn544_dev->shutting_down))
+        return;
     queue_work(pn544_dev->pSecureTimerCbWq, &pn544_dev->wq_task);
 }
 
-static long start_seccure_timer(unsigned long timer_value)
+static long start_seccure_timer(struct pn544_dev *pn544_dev,
+        unsigned long timer_value)
 {
     long ret = -EINVAL;
     pr_debug("start_seccure_timer: enter\n");
-    /* Delete the timer if timer pending */
-    if(timer_pending(&secure_timer) == 1)
-    {
-        pr_debug("start_seccure_timer: delete pending timer \n");
-        /* delete timer if already pending */
-        del_timer(&secure_timer);
-    }
+
+    del_timer_sync(&pn544_dev->secure_timer);
+
     /* Start the timer if timer value is non-zero */
     if(timer_value)
     {
-        timer_setup(&secure_timer, secure_timer_callback, 0);
-
-        pr_debug("start_seccure_timer: timeout %lums (%lu)\n",timer_value, jiffies );
-        ret = mod_timer( &secure_timer, jiffies + msecs_to_jiffies(timer_value));
+        pr_debug("start_seccure_timer: timeout %lums (%lu)\n", timer_value, jiffies);
+        ret = mod_timer(&pn544_dev->secure_timer,
+                jiffies + msecs_to_jiffies(timer_value));
         if (ret)
             pr_debug("start_seccure_timer: Error in mod_timer\n");
     }
@@ -1035,7 +1102,7 @@ static long secure_timer_operation(struct pn544_dev *pn544_dev, unsigned long ar
     pr_debug("secure_timer_operation, %d\n", pn544_dev->chip_pwr_scheme);
     if(pn544_dev->chip_pwr_scheme == PN80T_LEGACY_PWR_SCHEME)
     {
-        ret = start_seccure_timer(timer_value);
+        ret = start_seccure_timer(pn544_dev, timer_value);
         if(!ret)
         {
             pn544_dev->secure_timer_cnt  = 1;
@@ -1055,7 +1122,8 @@ static long secure_timer_operation(struct pn544_dev *pn544_dev, unsigned long ar
     return ret;
 }
 
-static long set_jcop_download_state(unsigned long arg)
+static long set_jcop_download_state(struct pn544_dev *pn544_dev,
+        unsigned long arg)
 {
         p61_access_state_t current_state = P61_STATE_INVALID;
         long ret = 0;
@@ -1106,7 +1174,6 @@ static long set_jcop_download_state(unsigned long arg)
         else
         {
             pr_debug("%s bad ese pwr arg %lu\n", __func__, arg);
-            p61_access_unlock(pn544_dev);
             return -EBADRQC; /* Invalid request code */
         }
         pr_debug("%s: PN544_SET_DWNLD_STATUS  = %x",__func__, current_state);
@@ -1138,6 +1205,7 @@ static const struct file_operations pn544_dev_fops = {
         .read   = pn544_dev_read,
         .write  = pn544_dev_write,
         .open   = pn544_dev_open,
+        .release = pn544_dev_release,
         .unlocked_ioctl  = pn544_dev_ioctl,
 };
 static int pn544_parse_dt(struct device *dev,
@@ -1180,7 +1248,7 @@ static int pn544_probe(struct i2c_client *client,
 {
     int ret;
     struct pn544_i2c_platform_data *platform_data;
-    //struct pn544_dev *pn544_dev;
+    struct pn544_dev *pn544_dev;
 
     struct device_node *node = client->dev.of_node;
 
@@ -1222,6 +1290,9 @@ static int pn544_probe(struct i2c_client *client,
         goto err_exit;
     }
 
+    kref_init(&pn544_dev->refcount);
+    mutex_init(&pn544_dev->read_mutex);
+    mutex_init(&pn544_dev->p61_state_mutex);
     pn544_dev->irq_gpio = platform_data->irq_gpio;
     pn544_dev->ven_gpio  = platform_data->ven_gpio;
     pn544_dev->firm_gpio  = platform_data->firm_gpio;
@@ -1249,8 +1320,12 @@ static int pn544_probe(struct i2c_client *client,
         clk_set_rate(pn544_dev->s_clk, 19200000);
         ret = clk_prepare_enable(pn544_dev->s_clk);
         pr_debug("clk_prepare_enable. ret = %d\n", ret);
-        if (ret)
+        if (ret) {
             pr_err("Can't enable s_clk\n");
+            clk_put(pn544_dev->s_clk);
+            pn544_dev->s_clk = NULL;
+            goto err_irq;
+        }
     }
 #endif
 
@@ -1311,14 +1386,18 @@ static int pn544_probe(struct i2c_client *client,
             goto err_gpio_set;
         }
     }
-    /* init mutex and queues */
+    /* init queues and locks */
     init_waitqueue_head(&pn544_dev->read_wq);
-    mutex_init(&pn544_dev->read_mutex);
     sema_init(&ese_access_sema, 1);
-    mutex_init(&pn544_dev->p61_state_mutex);
     spin_lock_init(&pn544_dev->irq_enabled_lock);
     pn544_dev->pSecureTimerCbWq = create_workqueue(SECURE_TIMER_WORK_QUEUE);
+    if (!pn544_dev->pSecureTimerCbWq) {
+        pr_err("%s : create_workqueue failed\n", __func__);
+        ret = -ENOMEM;
+        goto err_create_wq;
+    }
     INIT_WORK(&pn544_dev->wq_task, secure_timer_workqueue);
+    timer_setup(&pn544_dev->secure_timer, secure_timer_callback, 0);
     pn544_dev->pn544_device.minor = MISC_DYNAMIC_MINOR;
     pn544_dev->pn544_device.name = "nq-nci";
     pn544_dev->pn544_device.fops = &pn544_dev_fops;
@@ -1352,7 +1431,7 @@ static int pn544_probe(struct i2c_client *client,
     /*
      * This function is used only if
      * hardware info is required during probe*/
-    check_hw_info();
+    check_hw_info(pn544_dev);
 #endif
 
     dev_info(&client->dev, "NXP NQ330 NFC controller\n");
@@ -1360,10 +1439,11 @@ static int pn544_probe(struct i2c_client *client,
     return 0;
 
     err_request_irq_failed:
+    WRITE_ONCE(pn544_dev->shutting_down, true);
     misc_deregister(&pn544_dev->pn544_device);
     err_misc_register:
-    mutex_destroy(&pn544_dev->read_mutex);
-    mutex_destroy(&pn544_dev->p61_state_mutex);
+    destroy_workqueue(pn544_dev->pSecureTimerCbWq);
+    err_create_wq:
     err_gpio_set:
     if (pn544_dev->firm_gpio)
         gpio_free(platform_data->firm_gpio);
@@ -1383,38 +1463,55 @@ static int pn544_probe(struct i2c_client *client,
     }
     err_clk:
 #endif
-    kfree(pn544_dev);
+    kref_put(&pn544_dev->refcount, pn544_dev_free);
     err_exit:
     return ret;
 }
 
 static int pn544_remove(struct i2c_client *client)
 {
-    struct pn544_dev *pn544_dev;
+    struct pn544_dev *pn544_dev = i2c_get_clientdata(client);
 
-    pn544_dev = i2c_get_clientdata(client);
+    if (!pn544_dev)
+        return 0;
+
+    WRITE_ONCE(pn544_dev->shutting_down, true);
+    misc_deregister(&pn544_dev->pn544_device);
+    wake_up_all(&pn544_dev->read_wq);
+
+    mutex_lock(&pn544_dev->read_mutex);
+    mutex_unlock(&pn544_dev->read_mutex);
+    p61_access_lock(pn544_dev);
+
+    del_timer_sync(&pn544_dev->secure_timer);
+    cancel_work_sync(&pn544_dev->wq_task);
+
+    disable_irq_wake(client->irq);
+    free_irq(client->irq, pn544_dev);
+    destroy_workqueue(pn544_dev->pSecureTimerCbWq);
+
 #ifdef CLOCK_CTRL
     if (pn544_dev->s_clk) {
         clk_disable_unprepare(pn544_dev->s_clk);
         clk_put(pn544_dev->s_clk);
+        pn544_dev->s_clk = NULL;
     }
 #endif
-    free_irq(client->irq, pn544_dev);
-    misc_deregister(&pn544_dev->pn544_device);
-    mutex_destroy(&pn544_dev->read_mutex);
-    mutex_destroy(&pn544_dev->p61_state_mutex);
     gpio_free(pn544_dev->irq_gpio);
     gpio_free(pn544_dev->ven_gpio);
     gpio_free(pn544_dev->ese_pwr_gpio);
     gpio_free(pn544_dev->clkreq_gpio);
-    destroy_workqueue(pn544_dev->pSecureTimerCbWq);
+    if (pn544_dev->firm_gpio)
+        gpio_free(pn544_dev->firm_gpio);
+
     pn544_dev->p61_current_state = P61_STATE_INVALID;
     pn544_dev->nfc_ven_enabled = false;
     pn544_dev->spi_ven_enabled = false;
 
-    if (pn544_dev->firm_gpio)
-        gpio_free(pn544_dev->firm_gpio);
-    kfree(pn544_dev);
+    device_init_wakeup(&client->dev, false);
+    i2c_set_clientdata(client, NULL);
+    p61_access_unlock(pn544_dev);
+    kref_put(&pn544_dev->refcount, pn544_dev_free);
 
     return 0;
 }
@@ -1422,7 +1519,10 @@ static int pn544_remove(struct i2c_client *client)
 static int pn544_suspend(struct device *device)
 {
     struct i2c_client *client = to_i2c_client(device);
-    pn544_dev = i2c_get_clientdata(client);
+    struct pn544_dev *pn544_dev = i2c_get_clientdata(client);
+
+    if (!pn544_dev)
+        return 0;
 
     if (pn544_dev->nfc_ven_enabled && gpio_get_value(pn544_dev->irq_gpio)) {
         pm_wakeup_event(&pn544_dev->client->dev, WAKEUP_SRC_TIMEOUT);
@@ -1478,7 +1578,7 @@ static struct i2c_driver pn544_driver = {
  * Returns          None
  *
  ******************************************************************************/
-static void check_hw_info() {
+static void check_hw_info(struct pn544_dev *pn544_dev) {
     char read_data[20];
     int ret, get_version_len = 8, retry_count = 0;
     static uint8_t cmd_reset_nci[] = {0x20, 0x00, 0x01, 0x00};
