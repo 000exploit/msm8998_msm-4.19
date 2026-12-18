@@ -96,10 +96,13 @@ static int qcom_coincell_probe(struct platform_device *pdev)
 	struct qcom_coincell chgr;
 	u32 rset = 0;
 	u32 vset = 0;
+	u32 charge_enable;
 	bool enable;
+	bool qpnp;
 	int rc;
 
 	chgr.dev = &pdev->dev;
+	qpnp = of_device_is_compatible(node, "qcom,qpnp-coincell");
 
 	chgr.regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chgr.regmap) {
@@ -113,7 +116,23 @@ static int qcom_coincell_probe(struct platform_device *pdev)
 
 	enable = !of_property_read_bool(node, "qcom,charger-disable");
 
-	if (enable) {
+	if (qpnp) {
+		/* Optional QPNP properties; keep bootloader defaults if absent. */
+		rc = of_property_read_u32(node, "qcom,rset-ohms", &rset);
+		if (rc)
+			return 0;
+
+		rc = of_property_read_u32(node, "qcom,vset-millivolts", &vset);
+		if (rc) {
+			dev_err(chgr.dev,
+			    "can't find 'qcom,vset-millivolts' in DT block");
+			return rc;
+		}
+
+		if (!of_property_read_u32(node, "qcom,charge-enable",
+					  &charge_enable))
+			enable = charge_enable;
+	} else if (enable) {
 		rc = of_property_read_u32(node, "qcom,rset-ohms", &rset);
 		if (rc) {
 			dev_err(chgr.dev,
@@ -134,6 +153,7 @@ static int qcom_coincell_probe(struct platform_device *pdev)
 
 static const struct of_device_id qcom_coincell_match_table[] = {
 	{ .compatible = "qcom,pm8941-coincell", },
+	{ .compatible = "qcom,qpnp-coincell", },
 	{}
 };
 
