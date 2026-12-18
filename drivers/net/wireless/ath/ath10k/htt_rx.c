@@ -292,6 +292,7 @@ void ath10k_htt_rx_free(struct ath10k_htt *htt)
 	skb_queue_purge(&htt->rx_msdus_q);
 	skb_queue_purge(&htt->rx_in_ord_compl_q);
 	skb_queue_purge(&htt->tx_fetch_ind_q);
+	skb_queue_purge(&htt->rx_amsdu_partial);
 
 	spin_lock_bh(&htt->rx_ring.lock);
 	ath10k_htt_rx_ring_free(htt);
@@ -630,6 +631,7 @@ int ath10k_htt_rx_alloc(struct ath10k_htt *htt)
 	skb_queue_head_init(&htt->rx_msdus_q);
 	skb_queue_head_init(&htt->rx_in_ord_compl_q);
 	skb_queue_head_init(&htt->tx_fetch_ind_q);
+	skb_queue_head_init(&htt->rx_amsdu_partial);
 	atomic_set(&htt->num_mpdus_ready, 0);
 
 	ath10k_dbg(ar, ATH10K_DBG_BOOT, "htt rx ring size %d fill_level %d\n",
@@ -2180,6 +2182,18 @@ static int ath10k_htt_rx_in_ord_ind(struct ath10k *ar, struct sk_buff *skb)
 		return -EIO;
 	}
 
+	if (!offload && !skb_queue_empty(&htt->rx_amsdu_partial)) {
+		if (htt->rx_amsdu_partial_peer == peer_id &&
+		    htt->rx_amsdu_partial_vdev == vdev_id &&
+		    htt->rx_amsdu_partial_tid == tid) {
+			skb_queue_splice_tail_init(&list,
+						   &htt->rx_amsdu_partial);
+			skb_queue_splice_init(&htt->rx_amsdu_partial, &list);
+		} else {
+			__skb_queue_purge(&htt->rx_amsdu_partial);
+		}
+	}
+
 	/* Offloaded frames are very different and need to be handled
 	 * separately.
 	 */
@@ -2204,7 +2218,16 @@ static int ath10k_htt_rx_in_ord_ind(struct ath10k *ar, struct sk_buff *skb)
 			ath10k_htt_rx_h_enqueue(ar, &amsdu, status);
 			break;
 		case -EAGAIN:
-			/* fall through */
+			/* Firmware can split an A-MSDU across several
+			 * in-order indications. Keep the partial A-MSDU
+			 * around until the remaining subframes arrive.
+			 */
+			skb_queue_splice_init(&list,
+					      &htt->rx_amsdu_partial);
+			htt->rx_amsdu_partial_peer = peer_id;
+			htt->rx_amsdu_partial_vdev = vdev_id;
+			htt->rx_amsdu_partial_tid = tid;
+			return 0;
 		default:
 			/* Should not happen. */
 			ath10k_warn(ar, "failed to extract amsdu: %d\n", ret);

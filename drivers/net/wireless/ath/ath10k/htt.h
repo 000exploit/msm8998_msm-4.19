@@ -1821,6 +1821,12 @@ struct ath10k_htt {
 	struct sk_buff_head rx_in_ord_compl_q;
 	struct sk_buff_head tx_fetch_ind_q;
 
+	/* Partial A-MSDU carried over between in-order RX indications */
+	struct sk_buff_head rx_amsdu_partial;
+	u16 rx_amsdu_partial_peer;
+	u8 rx_amsdu_partial_vdev;
+	u8 rx_amsdu_partial_tid;
+
 	/* rx_status template */
 	struct ieee80211_rx_status rx_status;
 
