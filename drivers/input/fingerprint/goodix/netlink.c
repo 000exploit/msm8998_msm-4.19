@@ -53,12 +53,21 @@ void sendnlmsg(char *message)
 static void nl_data_ready(struct sk_buff *skb)
 {
 	struct nlmsghdr *nlh;
+	u32 portid;
 
-	if (skb->len < NLMSG_SPACE(0))
+	if (skb->len < NLMSG_HDRLEN)
 		return;
 
 	nlh = nlmsg_hdr(skb);
-	pid = nlh->nlmsg_pid;
+	if (nlh->nlmsg_len < NLMSG_HDRLEN || nlh->nlmsg_len > skb->len)
+		return;
+
+	/* nlmsg_pid is sender-controlled; use the kernel-recorded portid. */
+	portid = NETLINK_CB(skb).portid;
+	if (!portid)
+		return;
+
+	pid = portid;
 }
 
 int netlink_init(void)
