@@ -14,13 +14,12 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include <linux/clk.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
-#include <linux/regulator/consumer.h>
+#include <soc/qcom/icnss.h>
 
 #include "ce.h"
 #include "debug.h"
@@ -44,17 +43,6 @@ static char *const ce_name[] = {
 	"WLAN_CE_9",
 	"WLAN_CE_10",
 	"WLAN_CE_11",
-};
-
-static struct ath10k_wcn3990_vreg_info vreg_cfg[] = {
-	{NULL, "vdd-0.8-cx-mx", 800000, 800000, 0, 0, false},
-	{NULL, "vdd-1.8-xo", 1800000, 1800000, 0, 0, false},
-	{NULL, "vdd-1.3-rfa", 1304000, 1304000, 0, 0, false},
-	{NULL, "vdd-3.3-ch0", 3312000, 3312000, 0, 0, false},
-};
-
-static struct ath10k_wcn3990_clk_info clk_cfg[] = {
-	{NULL, "cxo_ref_clk_pin", 0, false},
 };
 
 static void ath10k_snoc_htc_tx_cb(struct ath10k_ce_pipe *ce_state);
@@ -108,7 +96,7 @@ static struct ce_attr host_ce_config_wlan[] = {
 	/* CE4: host->target HTT */
 	{
 		.flags = CE_ATTR_FLAGS | CE_ATTR_DIS_INTR,
-		.src_nentries = 256,
+		.src_nentries = 2048,
 		.src_sz_max = 256,
 		.dest_nentries = 0,
 		.send_cb = ath10k_snoc_htt_tx_cb,
@@ -172,6 +160,135 @@ static struct ce_attr host_ce_config_wlan[] = {
 		.src_sz_max = 2048,
 		.dest_nentries = 512,
 		.recv_cb = ath10k_snoc_htt_htc_rx_cb,
+	},
+};
+
+#define WCN3990_SRC_WR_INDEX_OFFSET 0x3C
+#define WCN3990_DST_WR_INDEX_OFFSET 0x40
+
+static const struct icnss_shadow_reg_cfg target_shadow_reg_cfg_map[] = {
+	{ 0, WCN3990_SRC_WR_INDEX_OFFSET },
+	{ 3, WCN3990_SRC_WR_INDEX_OFFSET },
+	{ 4, WCN3990_SRC_WR_INDEX_OFFSET },
+	{ 5, WCN3990_SRC_WR_INDEX_OFFSET },
+	{ 7, WCN3990_SRC_WR_INDEX_OFFSET },
+	{ 1, WCN3990_DST_WR_INDEX_OFFSET },
+	{ 2, WCN3990_DST_WR_INDEX_OFFSET },
+	{ 7, WCN3990_DST_WR_INDEX_OFFSET },
+	{ 8, WCN3990_DST_WR_INDEX_OFFSET },
+	{ 9, WCN3990_DST_WR_INDEX_OFFSET },
+	{ 10, WCN3990_DST_WR_INDEX_OFFSET },
+	{ 11, WCN3990_DST_WR_INDEX_OFFSET },
+};
+
+static const struct ce_pipe_config target_ce_config_wlan[] = {
+	/* CE0: host->target HTC control and raw streams */
+	{
+		.pipenum = __cpu_to_le32(0),
+		.pipedir = __cpu_to_le32(PIPEDIR_OUT),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE1: target->host HTT + HTC control */
+	{
+		.pipenum = __cpu_to_le32(1),
+		.pipedir = __cpu_to_le32(PIPEDIR_IN),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE2: target->host WMI */
+	{
+		.pipenum = __cpu_to_le32(2),
+		.pipedir = __cpu_to_le32(PIPEDIR_IN),
+		.nentries = __cpu_to_le32(64),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE3: host->target WMI */
+	{
+		.pipenum = __cpu_to_le32(3),
+		.pipedir = __cpu_to_le32(PIPEDIR_OUT),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE4: host->target HTT */
+	{
+		.pipenum = __cpu_to_le32(4),
+		.pipedir = __cpu_to_le32(PIPEDIR_OUT),
+		.nentries = __cpu_to_le32(256),
+		.nbytes_max = __cpu_to_le32(256),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS | CE_ATTR_DIS_INTR),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE5: target->host HTT (HIF->HTT) */
+	{
+		.pipenum = __cpu_to_le32(5),
+		.pipedir = __cpu_to_le32(PIPEDIR_OUT),
+		.nentries = __cpu_to_le32(1024),
+		.nbytes_max = __cpu_to_le32(64),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS | CE_ATTR_DIS_INTR),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE6: Reserved for target autonomous hif_memcpy */
+	{
+		.pipenum = __cpu_to_le32(6),
+		.pipedir = __cpu_to_le32(PIPEDIR_INOUT),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(16384),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE7 used only by Host */
+	{
+		.pipenum = __cpu_to_le32(7),
+		.pipedir = __cpu_to_le32(4),
+		.nentries = __cpu_to_le32(0),
+		.nbytes_max = __cpu_to_le32(0),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS | CE_ATTR_DIS_INTR),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE8 Target to uMC */
+	{
+		.pipenum = __cpu_to_le32(8),
+		.pipedir = __cpu_to_le32(PIPEDIR_IN),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(0),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE9 target->host HTT */
+	{
+		.pipenum = __cpu_to_le32(9),
+		.pipedir = __cpu_to_le32(PIPEDIR_IN),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE10 target->host HTT */
+	{
+		.pipenum = __cpu_to_le32(10),
+		.pipedir = __cpu_to_le32(PIPEDIR_IN),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
+	},
+	/* CE11 target autonomous qcache memcpy */
+	{
+		.pipenum = __cpu_to_le32(11),
+		.pipedir = __cpu_to_le32(PIPEDIR_IN),
+		.nentries = __cpu_to_le32(32),
+		.nbytes_max = __cpu_to_le32(2048),
+		.flags = __cpu_to_le32(CE_ATTR_FLAGS),
+		.reserved = __cpu_to_le32(0),
 	},
 };
 
@@ -756,11 +873,47 @@ static int ath10k_snoc_init_pipes(struct ath10k *ar)
 
 static int ath10k_snoc_wlan_enable(struct ath10k *ar)
 {
-	return 0;
+	struct icnss_wlan_enable_cfg cfg;
+	struct ce_tgt_pipe_cfg tgt_cfg[CE_COUNT_MAX];
+	u32 svc_cfg[ARRAY_SIZE(target_service_to_ce_map_wlan) * 3];
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(target_ce_config_wlan); i++) {
+		tgt_cfg[i].pipe_num =
+			__le32_to_cpu(target_ce_config_wlan[i].pipenum);
+		tgt_cfg[i].pipe_dir =
+			__le32_to_cpu(target_ce_config_wlan[i].pipedir);
+		tgt_cfg[i].nentries =
+			__le32_to_cpu(target_ce_config_wlan[i].nentries);
+		tgt_cfg[i].nbytes_max =
+			__le32_to_cpu(target_ce_config_wlan[i].nbytes_max);
+		tgt_cfg[i].flags =
+			__le32_to_cpu(target_ce_config_wlan[i].flags);
+		tgt_cfg[i].reserved = 0;
+	}
+	for (i = 0; i < ARRAY_SIZE(target_service_to_ce_map_wlan); i++) {
+		svc_cfg[i * 3 + 0] =
+			__le32_to_cpu(target_service_to_ce_map_wlan[i].service_id);
+		svc_cfg[i * 3 + 1] =
+			__le32_to_cpu(target_service_to_ce_map_wlan[i].pipedir);
+		svc_cfg[i * 3 + 2] =
+			__le32_to_cpu(target_service_to_ce_map_wlan[i].pipenum);
+	}
+
+	cfg.num_ce_tgt_cfg = ARRAY_SIZE(target_ce_config_wlan);
+	cfg.ce_tgt_cfg = tgt_cfg;
+	cfg.num_ce_svc_pipe_cfg = ARRAY_SIZE(target_service_to_ce_map_wlan);
+	cfg.ce_svc_cfg = (struct ce_svc_pipe_cfg *)svc_cfg;
+	cfg.num_shadow_reg_cfg = ARRAY_SIZE(target_shadow_reg_cfg_map);
+	cfg.shadow_reg_cfg = (struct icnss_shadow_reg_cfg *)target_shadow_reg_cfg_map;
+
+	return icnss_wlan_enable(ar->dev, &cfg, ICNSS_MISSION,
+				 "5.1.0.26N");
 }
 
 static void ath10k_snoc_wlan_disable(struct ath10k *ar)
 {
+	icnss_wlan_disable(ar->dev, ICNSS_OFF);
 }
 
 static void ath10k_snoc_hif_power_down(struct ath10k *ar)
@@ -823,16 +976,12 @@ static const struct ath10k_bus_ops ath10k_snoc_bus_ops = {
 
 static int ath10k_snoc_get_ce_id_from_irq(struct ath10k *ar, int irq)
 {
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
-	int i;
+	int ce_id = icnss_get_ce_id(ar->dev, irq);
 
-	for (i = 0; i < CE_COUNT_MAX; i++) {
-		if (ar_snoc->ce_irqs[i].irq_line == irq)
-			return i;
-	}
-	ath10k_err(ar, "No matching CE id for irq %d\n", irq);
+	if (ce_id < 0)
+		ath10k_err(ar, "No matching CE id for irq %d\n", irq);
 
-	return -EINVAL;
+	return ce_id;
 }
 
 static irqreturn_t ath10k_snoc_per_engine_handler(int irq, void *arg)
@@ -882,22 +1031,24 @@ static int ath10k_snoc_request_irq(struct ath10k *ar)
 	int ret, id;
 
 	for (id = 0; id < CE_COUNT_MAX; id++) {
-		ret = request_irq(ar_snoc->ce_irqs[id].irq_line,
-				  ath10k_snoc_per_engine_handler,
-				  irqflags, ce_name[id], ar);
+		ret = icnss_ce_request_irq(ar->dev, id,
+					   ath10k_snoc_per_engine_handler,
+					   irqflags, ce_name[id], ar);
 		if (ret) {
 			ath10k_err(ar,
-				   "failed to register IRQ handler for CE %d: %d",
+				   "failed to register IRQ handler for CE %d: %d\n",
 				   id, ret);
 			goto err_irq;
 		}
+		ar_snoc->irq_count = id + 1;
 	}
 
 	return 0;
 
 err_irq:
-	for (id -= 1; id >= 0; id--)
-		free_irq(ar_snoc->ce_irqs[id].irq_line, ar);
+	for (id = ar_snoc->irq_count - 1; id >= 0; id--)
+		icnss_ce_free_irq(ar->dev, id, ar);
+	ar_snoc->irq_count = 0;
 
 	return ret;
 }
@@ -907,45 +1058,31 @@ static void ath10k_snoc_free_irq(struct ath10k *ar)
 	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	int id;
 
-	for (id = 0; id < CE_COUNT_MAX; id++)
-		free_irq(ar_snoc->ce_irqs[id].irq_line, ar);
+	for (id = 0; id < ar_snoc->irq_count; id++)
+		icnss_ce_free_irq(ar->dev, id, ar);
+	ar_snoc->irq_count = 0;
 }
 
 static int ath10k_snoc_resource_init(struct ath10k *ar)
 {
 	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
-	struct platform_device *pdev;
-	struct resource *res;
-	int i, ret = 0;
+	struct icnss_soc_info info;
+	int ret;
 
-	pdev = ar_snoc->dev;
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "membase");
-	if (!res) {
-		ath10k_err(ar, "Memory base not found in DT\n");
-		return -EINVAL;
+	ret = icnss_get_soc_info(ar->dev, &info);
+	if (ret) {
+		ath10k_err(ar, "failed to get soc info: %d\n", ret);
+		return ret;
 	}
 
-	ar_snoc->mem_pa = res->start;
-	ar_snoc->mem = devm_ioremap(&pdev->dev, ar_snoc->mem_pa,
-				    resource_size(res));
+	ar_snoc->mem = info.v_addr;
+	ar_snoc->mem_pa = info.p_addr;
 	if (!ar_snoc->mem) {
-		ath10k_err(ar, "Memory base ioremap failed with physical address %pa\n",
-			   &ar_snoc->mem_pa);
+		ath10k_err(ar, "invalid memory base\n");
 		return -EINVAL;
 	}
 
-	for (i = 0; i < CE_COUNT; i++) {
-		res = platform_get_resource(ar_snoc->dev, IORESOURCE_IRQ, i);
-		if (!res) {
-			ath10k_err(ar, "failed to get IRQ%d\n", i);
-			ret = -ENODEV;
-			goto out;
-		}
-		ar_snoc->ce_irqs[i].irq_line = res->start;
-	}
-
-out:
-	return ret;
+	return 0;
 }
 
 static int ath10k_snoc_setup_resource(struct ath10k *ar)
@@ -986,307 +1123,21 @@ static void ath10k_snoc_release_resource(struct ath10k *ar)
 		ath10k_ce_free_pipe(ar, i);
 }
 
-static int ath10k_get_vreg_info(struct ath10k *ar, struct device *dev,
-				struct ath10k_wcn3990_vreg_info *vreg_info)
+static struct ath10k *ath10k_snoc_ar;
+
+static int ath10k_snoc_probe(struct device *dev)
 {
-	struct regulator *reg;
-	int ret = 0;
-
-	reg = devm_regulator_get_optional(dev, vreg_info->name);
-
-	if (IS_ERR(reg)) {
-		ret = PTR_ERR(reg);
-
-		if (ret  == -EPROBE_DEFER) {
-			ath10k_err(ar, "EPROBE_DEFER for regulator: %s\n",
-				   vreg_info->name);
-			return ret;
-		}
-		if (vreg_info->required) {
-			ath10k_err(ar, "Regulator %s doesn't exist: %d\n",
-				   vreg_info->name, ret);
-			return ret;
-		}
-		ath10k_dbg(ar, ATH10K_DBG_SNOC,
-			   "Optional regulator %s doesn't exist: %d\n",
-			   vreg_info->name, ret);
-		goto done;
-	}
-
-	vreg_info->reg = reg;
-
-done:
-	ath10k_dbg(ar, ATH10K_DBG_SNOC,
-		   "snog vreg %s min_v %u max_v %u load_ua %u settle_delay %lu\n",
-		   vreg_info->name, vreg_info->min_v, vreg_info->max_v,
-		   vreg_info->load_ua, vreg_info->settle_delay);
-
-	return 0;
-}
-
-static int ath10k_get_clk_info(struct ath10k *ar, struct device *dev,
-			       struct ath10k_wcn3990_clk_info *clk_info)
-{
-	struct clk *handle;
-	int ret = 0;
-
-	handle = devm_clk_get(dev, clk_info->name);
-	if (IS_ERR(handle)) {
-		ret = PTR_ERR(handle);
-		if (clk_info->required) {
-			ath10k_err(ar, "snoc clock %s isn't available: %d\n",
-				   clk_info->name, ret);
-			return ret;
-		}
-		ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc ignoring clock %s: %d\n",
-			   clk_info->name,
-			   ret);
-		return 0;
-	}
-
-	ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc clock %s freq %u\n",
-		   clk_info->name, clk_info->freq);
-
-	clk_info->handle = handle;
-
-	return ret;
-}
-
-static int ath10k_wcn3990_vreg_on(struct ath10k *ar)
-{
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
-	struct ath10k_wcn3990_vreg_info *vreg_info;
-	int ret = 0;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(vreg_cfg); i++) {
-		vreg_info = &ar_snoc->vreg[i];
-
-		if (!vreg_info->reg)
-			continue;
-
-		ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc regulator %s being enabled\n",
-			   vreg_info->name);
-
-		ret = regulator_set_voltage(vreg_info->reg, vreg_info->min_v,
-					    vreg_info->max_v);
-		if (ret) {
-			ath10k_err(ar,
-				   "failed to set regulator %s voltage-min: %d voltage-max: %d\n",
-				   vreg_info->name, vreg_info->min_v, vreg_info->max_v);
-			goto err_reg_config;
-		}
-
-		if (vreg_info->load_ua) {
-			ret = regulator_set_load(vreg_info->reg,
-						 vreg_info->load_ua);
-			if (ret < 0) {
-				ath10k_err(ar,
-					   "failed to set regulator %s load: %d\n",
-					   vreg_info->name,
-					   vreg_info->load_ua);
-				goto err_reg_config;
-			}
-		}
-
-		ret = regulator_enable(vreg_info->reg);
-		if (ret) {
-			ath10k_err(ar, "failed to enable regulator %s\n",
-				   vreg_info->name);
-			goto err_reg_config;
-		}
-
-		if (vreg_info->settle_delay)
-			udelay(vreg_info->settle_delay);
-	}
-
-	return 0;
-
-err_reg_config:
-	for (; i >= 0; i--) {
-		vreg_info = &ar_snoc->vreg[i];
-
-		if (!vreg_info->reg)
-			continue;
-
-		regulator_disable(vreg_info->reg);
-		regulator_set_load(vreg_info->reg, 0);
-		regulator_set_voltage(vreg_info->reg, 0, vreg_info->max_v);
-	}
-
-	return ret;
-}
-
-static int ath10k_wcn3990_vreg_off(struct ath10k *ar)
-{
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
-	struct ath10k_wcn3990_vreg_info *vreg_info;
-	int ret = 0;
-	int i;
-
-	for (i = ARRAY_SIZE(vreg_cfg) - 1; i >= 0; i--) {
-		vreg_info = &ar_snoc->vreg[i];
-
-		if (!vreg_info->reg)
-			continue;
-
-		ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc regulator %s being disabled\n",
-			   vreg_info->name);
-
-		ret = regulator_disable(vreg_info->reg);
-		if (ret)
-			ath10k_err(ar, "failed to disable regulator %s\n",
-				   vreg_info->name);
-
-		ret = regulator_set_load(vreg_info->reg, 0);
-		if (ret < 0)
-			ath10k_err(ar, "failed to set load %s\n",
-				   vreg_info->name);
-
-		ret = regulator_set_voltage(vreg_info->reg, 0,
-					    vreg_info->max_v);
-		if (ret)
-			ath10k_err(ar, "failed to set voltage %s\n",
-				   vreg_info->name);
-	}
-
-	return ret;
-}
-
-static int ath10k_wcn3990_clk_init(struct ath10k *ar)
-{
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
-	struct ath10k_wcn3990_clk_info *clk_info;
-	int ret = 0;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(clk_cfg); i++) {
-		clk_info = &ar_snoc->clk[i];
-
-		if (!clk_info->handle)
-			continue;
-
-		ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc clock %s being enabled\n",
-			   clk_info->name);
-
-		if (clk_info->freq) {
-			ret = clk_set_rate(clk_info->handle, clk_info->freq);
-
-			if (ret) {
-				ath10k_err(ar, "failed to set clock %s freq %u\n",
-					   clk_info->name, clk_info->freq);
-				goto err_clock_config;
-			}
-		}
-
-		ret = clk_prepare_enable(clk_info->handle);
-		if (ret) {
-			ath10k_err(ar, "failed to enable clock %s\n",
-				   clk_info->name);
-			goto err_clock_config;
-		}
-	}
-
-	return 0;
-
-err_clock_config:
-	for (i = i - 1; i >= 0; i--) {
-		clk_info = &ar_snoc->clk[i];
-
-		if (!clk_info->handle)
-			continue;
-
-		clk_disable_unprepare(clk_info->handle);
-	}
-
-	return ret;
-}
-
-static int ath10k_wcn3990_clk_deinit(struct ath10k *ar)
-{
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
-	struct ath10k_wcn3990_clk_info *clk_info;
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(clk_cfg); i++) {
-		clk_info = &ar_snoc->clk[i];
-
-		if (!clk_info->handle)
-			continue;
-
-		ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc clock %s being disabled\n",
-			   clk_info->name);
-
-		clk_disable_unprepare(clk_info->handle);
-	}
-
-	return 0;
-}
-
-static int ath10k_hw_power_on(struct ath10k *ar)
-{
-	int ret;
-
-	ath10k_dbg(ar, ATH10K_DBG_SNOC, "soc power on\n");
-
-	ret = ath10k_wcn3990_vreg_on(ar);
-	if (ret)
-		return ret;
-
-	ret = ath10k_wcn3990_clk_init(ar);
-	if (ret)
-		goto vreg_off;
-
-	return ret;
-
-vreg_off:
-	ath10k_wcn3990_vreg_off(ar);
-	return ret;
-}
-
-static int ath10k_hw_power_off(struct ath10k *ar)
-{
-	int ret;
-
-	ath10k_dbg(ar, ATH10K_DBG_SNOC, "soc power off\n");
-
-	ath10k_wcn3990_clk_deinit(ar);
-
-	ret = ath10k_wcn3990_vreg_off(ar);
-
-	return ret;
-}
-
-static const struct of_device_id ath10k_snoc_dt_match[] = {
-	{ .compatible = "qcom,wcn3990-wifi",
-	 .data = &drv_priv,
-	},
-	{ }
-};
-MODULE_DEVICE_TABLE(of, ath10k_snoc_dt_match);
-
-static int ath10k_snoc_probe(struct platform_device *pdev)
-{
-	const struct ath10k_snoc_drv_priv *drv_data;
-	const struct of_device_id *of_id;
+	const struct ath10k_snoc_drv_priv *drv_data = &drv_priv;
 	struct ath10k_snoc *ar_snoc;
-	struct device *dev;
 	struct ath10k *ar;
 	int ret;
-	u32 i;
 
-	of_id = of_match_device(ath10k_snoc_dt_match, &pdev->dev);
-	if (!of_id) {
-		dev_err(&pdev->dev, "failed to find matching device tree id\n");
-		return -EINVAL;
-	}
-
-	drv_data = of_id->data;
-	dev = &pdev->dev;
+	if (ath10k_snoc_ar)
+		return -EEXIST;
 
 	ret = dma_set_mask_and_coherent(dev, drv_data->dma_mask);
 	if (ret) {
-		dev_err(dev, "failed to set dma mask: %d", ret);
+		dev_err(dev, "failed to set dma mask: %d\n", ret);
 		return ret;
 	}
 
@@ -1298,8 +1149,7 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 	}
 
 	ar_snoc = ath10k_snoc_priv(ar);
-	ar_snoc->dev = pdev;
-	platform_set_drvdata(pdev, ar);
+	ar_snoc->dev = dev;
 	ar_snoc->ar = ar;
 	ar_snoc->ce.bus_ops = &ath10k_snoc_bus_ops;
 	ar->ce_priv = &ar_snoc->ce;
@@ -1321,39 +1171,16 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 		goto err_release_resource;
 	}
 
-	ar_snoc->vreg = vreg_cfg;
-	for (i = 0; i < ARRAY_SIZE(vreg_cfg); i++) {
-		ret = ath10k_get_vreg_info(ar, dev, &ar_snoc->vreg[i]);
-		if (ret)
-			goto err_free_irq;
-	}
-
-	ar_snoc->clk = clk_cfg;
-	for (i = 0; i < ARRAY_SIZE(clk_cfg); i++) {
-		ret = ath10k_get_clk_info(ar, dev, &ar_snoc->clk[i]);
-		if (ret)
-			goto err_free_irq;
-	}
-
-	ret = ath10k_hw_power_on(ar);
-	if (ret) {
-		ath10k_err(ar, "failed to power on device: %d\n", ret);
-		goto err_free_irq;
-	}
-
 	ret = ath10k_core_register(ar, drv_data->hw_rev);
 	if (ret) {
 		ath10k_err(ar, "failed to register driver core: %d\n", ret);
-		goto err_hw_power_off;
+		goto err_free_irq;
 	}
 
+	ath10k_snoc_ar = ar;
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc probe\n");
-	ath10k_warn(ar, "Warning: SNOC support is still work-in-progress, it will not work properly!");
 
 	return 0;
-
-err_hw_power_off:
-	ath10k_hw_power_off(ar);
 
 err_free_irq:
 	ath10k_snoc_free_irq(ar);
@@ -1367,29 +1194,66 @@ err_core_destroy:
 	return ret;
 }
 
-static int ath10k_snoc_remove(struct platform_device *pdev)
+static void ath10k_snoc_remove(struct device *dev)
 {
-	struct ath10k *ar = platform_get_drvdata(pdev);
+	struct ath10k *ar = ath10k_snoc_ar;
+
+	if (!ar)
+		return;
 
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc remove\n");
 	ath10k_core_unregister(ar);
-	ath10k_hw_power_off(ar);
 	ath10k_snoc_free_irq(ar);
 	ath10k_snoc_release_resource(ar);
 	ath10k_core_destroy(ar);
+	ath10k_snoc_ar = NULL;
+}
 
+static struct icnss_driver_ops ath10k_snoc_icnss_ops = {
+	.name = "ath10k_snoc",
+	.probe = ath10k_snoc_probe,
+	.remove = ath10k_snoc_remove,
+};
+
+static bool ath10k_snoc_icnss_registered;
+static struct delayed_work ath10k_snoc_register_work;
+
+static void ath10k_snoc_register_work_fn(struct work_struct *work)
+{
+	int ret;
+
+	ret = icnss_register_driver(&ath10k_snoc_icnss_ops);
+	if (ret == -ENODEV) {
+		schedule_delayed_work(&ath10k_snoc_register_work,
+				      msecs_to_jiffies(100));
+		return;
+	}
+	if (ret) {
+		pr_err("ath10k_snoc: failed to register icnss driver: %d\n", ret);
+		return;
+	}
+	ath10k_snoc_icnss_registered = true;
+	pr_info("ath10k_snoc: registered with icnss\n");
+}
+
+static int __init ath10k_snoc_init(void)
+{
+	INIT_DELAYED_WORK(&ath10k_snoc_register_work,
+			  ath10k_snoc_register_work_fn);
+	schedule_delayed_work(&ath10k_snoc_register_work,
+			      msecs_to_jiffies(100));
 	return 0;
 }
 
-static struct platform_driver ath10k_snoc_driver = {
-		.probe  = ath10k_snoc_probe,
-		.remove = ath10k_snoc_remove,
-		.driver = {
-			.name   = "ath10k_snoc",
-			.of_match_table = ath10k_snoc_dt_match,
-		},
-};
-module_platform_driver(ath10k_snoc_driver);
+static void __exit ath10k_snoc_exit(void)
+{
+	cancel_delayed_work_sync(&ath10k_snoc_register_work);
+	if (ath10k_snoc_icnss_registered)
+		icnss_unregister_driver(&ath10k_snoc_icnss_ops);
+}
+
+module_init(ath10k_snoc_init);
+module_exit(ath10k_snoc_exit);
 
 MODULE_AUTHOR("Qualcomm");
 MODULE_LICENSE("Dual BSD/GPL");
