@@ -1763,6 +1763,15 @@ struct l2cap_conn *l2cap_conn_get(struct l2cap_conn *conn)
 }
 EXPORT_SYMBOL(l2cap_conn_get);
 
+struct l2cap_conn *l2cap_conn_hold_unless_zero(struct l2cap_conn *conn)
+{
+	if (!conn || !kref_get_unless_zero(&conn->ref))
+		return NULL;
+
+	return conn;
+}
+EXPORT_SYMBOL_GPL(l2cap_conn_hold_unless_zero);
+
 void l2cap_conn_put(struct l2cap_conn *conn)
 {
 	kref_put(&conn->ref, l2cap_conn_free);

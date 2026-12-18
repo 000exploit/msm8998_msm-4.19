@@ -1053,12 +1053,18 @@ static int get_l2cap_conn(char *buf, bdaddr_t *addr, u8 *addr_type,
 
 	hci_dev_lock(hdev);
 	hcon = hci_conn_hash_lookup_le(hdev, addr, le_addr_type);
-	hci_dev_unlock(hdev);
-
-	if (!hcon)
+	if (!hcon) {
+		hci_dev_unlock(hdev);
+		hci_dev_put(hdev);
 		return -ENOENT;
+	}
 
-	*conn = (struct l2cap_conn *)hcon->l2cap_data;
+	*conn = l2cap_conn_hold_unless_zero(hcon->l2cap_data);
+	hci_dev_unlock(hdev);
+	hci_dev_put(hdev);
+
+	if (!*conn)
+		return -ENOENT;
 
 	BT_DBG("conn %p dst %pMR type %d", *conn, &hcon->dst, hcon->dst_type);
 
@@ -1173,7 +1179,7 @@ static ssize_t lowpan_control_write(struct file *fp,
 
 	if (memcmp(buf, "connect ", 8) == 0) {
 		ret = get_l2cap_conn(&buf[8], &addr, &addr_type, &conn, false);
-		if (ret == -EINVAL)
+		if (ret)
 			return ret;
 
 		mutex_lock(&set_lock);
@@ -1189,18 +1195,22 @@ static ssize_t lowpan_control_write(struct file *fp,
 		if (conn) {
 			struct lowpan_peer *peer;
 
-			if (!is_bt_6lowpan(conn->hcon))
+			if (!is_bt_6lowpan(conn->hcon)) {
+				l2cap_conn_put(conn);
 				return -EINVAL;
+			}
 
 			peer = lookup_peer(conn);
 			if (peer) {
 				BT_DBG("6LoWPAN connection already exists");
+				l2cap_conn_put(conn);
 				return -EALREADY;
 			}
 
 			BT_DBG("conn %p dst %pMR type %d user %d", conn,
 			       &conn->hcon->dst, conn->hcon->dst_type,
 			       addr_type);
+			l2cap_conn_put(conn);
 		}
 
 		ret = bt_6lowpan_connect(&addr, addr_type);
@@ -1212,10 +1222,12 @@ static ssize_t lowpan_control_write(struct file *fp,
 
 	if (memcmp(buf, "disconnect ", 11) == 0) {
 		ret = get_l2cap_conn(&buf[11], &addr, &addr_type, &conn, true);
-		if (ret < 0)
+		if (ret)
 			return ret;
 
 		ret = bt_6lowpan_disconnect(conn, addr_type);
+		if (conn)
+			l2cap_conn_put(conn);
 		if (ret < 0)
 			return ret;
 
