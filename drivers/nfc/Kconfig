@@ -67,3 +67,10 @@ config NFC_NQ
           This enables the NFC driver for NQx based devices.
           This is for i2c connected version. NCI protocol logic
           resides in the usermode and it has no other NFC dependencies.
+
+config NFC_PN5XX
+	tristate "NXP NQ330/PN5xx NFC driver"
+	depends on I2C
+	help
+	  This enables the NXP PN5xx/NQ330 NFC driver with the userspace
+	  NCI/ESE character device interface used on OnePlus 5/5T.
