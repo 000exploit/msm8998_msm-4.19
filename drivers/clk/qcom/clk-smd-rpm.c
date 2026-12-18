@@ -688,6 +688,7 @@ static DEFINE_CLK_VOTER(snoc_msmbus_a_clk, snoc_a_clk, LONG_MAX);
 static DEFINE_CLK_VOTER(bimc_msmbus_a_clk, bimc_a_clk, LONG_MAX);
 static DEFINE_CLK_VOTER(cnoc_msmbus_clk, cnoc_clk, LONG_MAX);
 static DEFINE_CLK_VOTER(cnoc_msmbus_a_clk, cnoc_a_clk, LONG_MAX);
+static DEFINE_CLK_BRANCH_VOTER(msm8998_cxo_pil_lpass_clk, xo);
 
 /* msm8998 */
 DEFINE_CLK_SMD_RPM_BRANCH(msm8998, xo, cxo_a, QCOM_SMD_RPM_MISC_CLK, 0,
@@ -758,6 +759,7 @@ static struct clk_hw *msm8998_clks[] = {
 	[RPM_SMD_RF_CLK3_A_PIN] = &msm8998_rf_clk3_a_pin.hw,
 
 	/* Voter Clocks */
+	[CXO_SMD_PIL_LPASS_CLK] = &msm8998_cxo_pil_lpass_clk.hw,
 	[BIMC_MSMBUS_CLK] = &bimc_msmbus_clk.hw,
 	[BIMC_MSMBUS_A_CLK] = &bimc_msmbus_a_clk.hw,
 	[SNOC_MSMBUS_CLK] = &snoc_msmbus_clk.hw,
