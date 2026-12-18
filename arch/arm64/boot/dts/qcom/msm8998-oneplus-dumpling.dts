@@ -30,6 +30,10 @@
 	oem,dumpling;
 };
 
+&fpc_fpc1020 {
+	oem,dumpling;
+};
+
 &tlmm {
 	goodixfp_enable_init: goodixfp-enable-init-state {
 		pins = "gpio65";

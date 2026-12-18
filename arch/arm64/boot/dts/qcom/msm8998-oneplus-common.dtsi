@@ -115,6 +115,12 @@
 		status = "okay";
 	};
 
+	fpc_fpc1020: fpc-fpc1020 {
+		compatible = "fpc,fpc1020";
+		interrupt-parent = <&tlmm>;
+		fpc,irq-gpio = <&tlmm 121 0>;
+	};
+
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
