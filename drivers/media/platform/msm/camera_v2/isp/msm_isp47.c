@@ -339,6 +339,8 @@ int msm_vfe47_init_hardware(struct vfe_device *vfe_dev)
 	vfe_dev->common_data->dual_vfe_res->vfe_base[vfe_dev->pdev->id] =
 		vfe_dev->vfe_base;
 
+	init_completion(&vfe_dev->halt_complete);
+
 	rc = msm_camera_enable_irq(vfe_dev->vfe_irq, 1);
 	if (rc < 0)
 		goto irq_enable_fail;
@@ -2006,6 +2008,8 @@ void msm_vfe47_update_ping_pong_addr(
 	if (buf_size < 0)
 		buf_size = 0;
 
+	paddr32_max = (paddr + buf_size) & 0xFFFFFFE0;
+
 	msm_camera_io_w(paddr32, vfe_base +
 		VFE47_PING_PONG_BASE(wm_idx, pingpong_bit));
 	msm_camera_io_w(paddr32_max, vfe_base +
@@ -2522,6 +2526,7 @@ void msm_vfe47_stats_update_ping_pong_addr(
 	msm_camera_io_w(paddr32, vfe_base +
 		VFE47_STATS_PING_PONG_BASE(stats_idx, pingpong_status));
 
+	paddr32_max = (paddr + buf_size) & 0xFFFFFFE0;
 	msm_camera_io_w(paddr32_max, vfe_base +
 		VFE47_STATS_PING_PONG_BASE(stats_idx, pingpong_status) + 0x4);
 }
