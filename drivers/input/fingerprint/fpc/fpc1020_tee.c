@@ -88,6 +88,7 @@ struct fpc1020_data {
 	#endif
 	#if defined(CONFIG_FB)
 	struct notifier_block fb_notif;
+	bool fb_registered;
     #endif
 	struct work_struct pm_work;
 	int proximity_state; /* 0:far 1:near */
@@ -484,8 +485,10 @@ void fpc1020_input_destroy(struct fpc1020_data *fpc1020)
 {
 	dev_dbg(fpc1020->dev, "%s\n", __func__);
 
-	if (fpc1020->input_dev != NULL)
-		input_free_device(fpc1020->input_dev);
+	if (fpc1020->input_dev != NULL) {
+		input_unregister_device(fpc1020->input_dev);
+		fpc1020->input_dev = NULL;
+	}
 }
 
 static void fpc1020_suspend_resume(struct work_struct *work)
@@ -554,6 +557,7 @@ static int fpc1020_probe(struct platform_device *pdev)
 	unsigned long irqf;
 	struct device_node *np;
 	struct fpc1020_data *fpc1020;
+	int irq;
 
 	pr_debug("%s: fp version %x\n", __func__, fp_version);
 	if ((fp_version != 0x01) && (fp_version != 0x02))
@@ -565,8 +569,7 @@ static int fpc1020_probe(struct platform_device *pdev)
 	if (!fpc1020) {
 		dev_err(dev,
 			"failed to allocate memory for struct fpc1020_data\n");
-		rc = -ENOMEM;
-		goto exit;
+		return -ENOMEM;
 	}
 
 	dev_dbg(dev, "%s\n", __func__);
@@ -576,8 +579,7 @@ static int fpc1020_probe(struct platform_device *pdev)
 
 	if (!np) {
 		dev_err(dev, "no of node found\n");
-		rc = -EINVAL;
-		goto exit;
+		return -EINVAL;
 	}
 
 	if (of_property_read_bool(fpc1020->dev->of_node, "oem,dumpling"))
@@ -588,14 +590,14 @@ static int fpc1020_probe(struct platform_device *pdev)
 	rc = fpc1020_request_named_gpio(fpc1020, "fpc,irq-gpio",
 			&fpc1020->irq_gpio);
 	if (rc)
-		goto exit;
+		return rc;
 
 	rc = gpio_direction_input(fpc1020->irq_gpio);
-	
+
 	if (rc) {
 		dev_err(fpc1020->dev,
 			"gpio_direction_input (irq) failed.\n");
-		goto exit;
+		return rc;
 	}
     /*  in tz
 	rc = fpc1020_request_named_gpio(fpc1020, "fpc,reset-gpio",
@@ -619,88 +621,113 @@ static int fpc1020_probe(struct platform_device *pdev)
 	rc = fpc1020_pinctrl_select(fpc1020, true);
 	if (rc)
 		goto exit;
-		
-    #endif
-    rc = fpc1020_input_init(fpc1020);
-    if (rc)
-		goto exit;
 
+    #endif
+	spin_lock_init(&fpc1020->irq_lock);
+	mutex_init(&fpc1020->lock);
+	init_completion(&fpc1020->irq_sent);
 	INIT_WORK(&fpc1020->pm_work, fpc1020_suspend_resume);
+	fpc1020->irq_enabled = true;
+
+	rc = fpc1020_input_init(fpc1020);
+	if (rc)
+		goto exit;
 
     #if defined(CONFIG_FB)
 	fpc1020->fb_notif.notifier_call = fb_notifier_callback;
 	rc = fb_register_client(&fpc1020->fb_notif);
-	if(rc)
+	if (rc) {
 		dev_err(fpc1020->dev, "Unable to register fb_notifier: %d\n", rc);
-    fpc1020->screen_state = 1;
+	} else {
+		fpc1020->fb_registered = true;
+	}
+	fpc1020->screen_state = 1;
     #endif
 
-	spin_lock_init(&fpc1020->irq_lock);
-	fpc1020->irq_enabled = true;
-
 	irqf = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
-	mutex_init(&fpc1020->lock);
-	init_completion(&fpc1020->irq_sent);
-	rc = devm_request_threaded_irq(dev, gpio_to_irq(fpc1020->irq_gpio),
+	irq = gpio_to_irq(fpc1020->irq_gpio);
+	rc = devm_request_threaded_irq(dev, irq,
 			NULL, fpc1020_irq_handler, irqf,
 			dev_name(dev), fpc1020);
 	if (rc) {
-		dev_err(dev, "could not request irq %d\n",
-				gpio_to_irq(fpc1020->irq_gpio));
-		goto exit;
+		dev_err(dev, "could not request irq %d\n", irq);
+		goto err_input;
 	}
-	dev_info(dev, "requested irq %d\n", gpio_to_irq(fpc1020->irq_gpio));
+	dev_info(dev, "requested irq %d\n", irq);
 
 	/* Request that the interrupt should not be wakeable */
 	//disable_irq_wake( gpio_to_irq( fpc1020->irq_gpio ) );
 
-	enable_irq_wake( gpio_to_irq( fpc1020->irq_gpio ) );
+	enable_irq_wake(irq);
 	fpc1020->ttw_wl = wakeup_source_register(NULL, "fpc_ttw_wl");
 	device_init_wakeup(fpc1020->dev, 1);
 
 	rc = sysfs_create_group(&dev->kobj, &attribute_group);
 	if (rc) {
 		dev_err(dev, "could not create sysfs\n");
-		goto exit;
-	}
-	
-    #if 0 //changhua remove HW reset here,move to HAL,after spi cs pin become high
-	rc = gpio_direction_output(fpc1020->rst_gpio, 1);
-
-	if (rc) {
-		dev_err(fpc1020->dev,
-			"gpio_direction_output (reset) failed.\n");
-		goto exit;
+		goto err_irq;
 	}
 
-	gpio_set_value(fpc1020->rst_gpio, 1);
-	udelay(FPC1020_RESET_HIGH1_US);
-	
-	gpio_set_value(fpc1020->rst_gpio, 0);
-	udelay(FPC1020_RESET_LOW_US);
-	
-	gpio_set_value(fpc1020->rst_gpio, 1);
-	udelay(FPC1020_RESET_HIGH2_US);
-    #endif
-    /**
-    *           ID0(GPIO39)   ID1(GPIO41)   ID1(GPIO63)
-    *   fpc1245
-    *   O-film   1            1             1
-    *   Primax   1            0             0
-    *   truly    0            0             1
-    *
-    *   fpc1263
-    *   O-film   1            1             0
-    *   Primax   0            0             0
-    *   truly    0            1             1
-    *fingerchip/
-    *   qtech    0            1             0
-    *   Goodix   1            0             1
-    *   
-    */
 	dev_info(dev, "%s: ok\n", __func__);
+	return 0;
+
+err_irq:
+	device_init_wakeup(dev, false);
+	if (fpc1020->ttw_wl) {
+		wakeup_source_unregister(fpc1020->ttw_wl);
+		fpc1020->ttw_wl = NULL;
+	}
+	disable_irq_wake(irq);
+	devm_free_irq(dev, irq, fpc1020);
+err_input:
+#if defined(CONFIG_FB)
+	if (fpc1020->fb_registered) {
+		fb_unregister_client(&fpc1020->fb_notif);
+		fpc1020->fb_registered = false;
+	}
+#endif
+	cancel_work_sync(&fpc1020->pm_work);
+	fpc1020_input_destroy(fpc1020);
 exit:
 	return rc;
+}
+
+static int fpc1020_remove(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
+	int irq;
+
+	if (!fpc1020)
+		return 0;
+
+	dev_dbg(dev, "%s\n", __func__);
+
+#if defined(CONFIG_FB)
+	if (fpc1020->fb_registered) {
+		fb_unregister_client(&fpc1020->fb_notif);
+		fpc1020->fb_registered = false;
+	}
+#endif
+	cancel_work_sync(&fpc1020->pm_work);
+
+	irq = gpio_to_irq(fpc1020->irq_gpio);
+	disable_irq_wake(irq);
+	devm_free_irq(dev, irq, fpc1020);
+
+	sysfs_remove_group(&dev->kobj, &attribute_group);
+
+	device_init_wakeup(dev, false);
+	if (fpc1020->ttw_wl) {
+		wakeup_source_unregister(fpc1020->ttw_wl);
+		fpc1020->ttw_wl = NULL;
+	}
+
+	fpc1020_input_destroy(fpc1020);
+	mutex_destroy(&fpc1020->lock);
+	dev_set_drvdata(dev, NULL);
+
+	return 0;
 }
 
 
@@ -717,6 +744,7 @@ static struct platform_driver fpc1020_driver = {
 		.of_match_table = fpc1020_of_match,
 	},
 	.probe = fpc1020_probe,
+	.remove = fpc1020_remove,
 };
 module_platform_driver(fpc1020_driver);
 
