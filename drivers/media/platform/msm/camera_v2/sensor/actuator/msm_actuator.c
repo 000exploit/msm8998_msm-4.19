@@ -1982,7 +1982,7 @@ static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 	rc = msm_sensor_driver_get_gpio_data(&(msm_actuator_t->gconf),
 		(&pdev->dev)->of_node);
 	if (rc <= 0) {
-		pr_err("%s: No/Error Actuator GPIOs\n", __func__);
+		pr_debug("%s: no actuator GPIOs\n", __func__);
 	} else {
 		msm_actuator_t->cam_pinctrl_status = 1;
 		rc = msm_camera_pinctrl_init(

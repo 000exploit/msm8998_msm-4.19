@@ -348,9 +348,16 @@ int msm_vfe48_get_dual_sync_platform_data(struct vfe_device *vfe_dev)
 		vfe_dev->dual_vfe_irq =
 			msm_camera_get_irq(vfe_dev->pdev, "dual-vfe-irq");
 		if (!vfe_dev->dual_vfe_irq) {
-			pr_err("%s: dual-vfe-irq not supported !\n", __func__);
+			dev_dbg(&vfe_dev->pdev->dev,
+				"dual-vfe-irq not supported\n");
 			return rc;
 		}
+	}
+
+	if (of_property_match_string(vfe_dev->pdev->dev.of_node, "reg-names",
+				     "msm-cam") < 0) {
+		dev_dbg(&vfe_dev->pdev->dev, "msm-cam resource not present\n");
+		return rc;
 	}
 
 	vfe_dev->camss_base =

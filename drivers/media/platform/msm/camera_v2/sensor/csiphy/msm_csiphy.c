@@ -2439,7 +2439,9 @@ static int csiphy_probe(struct platform_device *pdev)
 		goto csiphy_no_resource;
 	}
 
-	if (new_csiphy_dev->hw_dts_version >= CSIPHY_VERSION_V30) {
+	if (new_csiphy_dev->hw_dts_version >= CSIPHY_VERSION_V30 &&
+	    of_property_match_string(pdev->dev.of_node, "reg-names",
+				     "csiphy_clk_mux") >= 0) {
 		new_csiphy_dev->clk_mux_base = msm_camera_get_reg_base(pdev,
 					"csiphy_clk_mux", true);
 		if (!new_csiphy_dev->clk_mux_base)
@@ -2471,7 +2473,7 @@ static int csiphy_probe(struct platform_device *pdev)
 	return 0;
 
 csiphy_no_irq_resource:
-	if (new_csiphy_dev->hw_dts_version >= CSIPHY_VERSION_V30) {
+	if (new_csiphy_dev->clk_mux_base) {
 		msm_camera_put_reg_base(pdev, new_csiphy_dev->clk_mux_base,
 			"csiphy_clk_mux", true);
 	}
@@ -2495,7 +2497,7 @@ static int msm_csiphy_exit(struct platform_device *pdev)
 		csiphy_dev->num_all_clk);
 
 	msm_camera_put_reg_base(pdev, csiphy_dev->base, "csiphy", true);
-	if (csiphy_dev->hw_dts_version >= CSIPHY_VERSION_V30) {
+	if (csiphy_dev->clk_mux_base) {
 		msm_camera_put_reg_base(pdev, csiphy_dev->clk_mux_base,
 			"csiphy_clk_mux", true);
 	}
