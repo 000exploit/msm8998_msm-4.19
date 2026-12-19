@@ -753,36 +753,42 @@ static struct device_node *
 adreno_get_soc_hw_revision_node(struct adreno_device *adreno_dev,
 	struct platform_device *pdev)
 {
-	struct device_node *node, *child;
+	struct device_node *node, *child, *found = NULL;
 	unsigned int rev;
 
-	node = of_find_node_by_name(pdev->dev.of_node, "qcom,soc-hw-revisions");
+	node = of_get_child_by_name(pdev->dev.of_node, "qcom,soc-hw-revisions");
 	if (node == NULL)
 		return NULL;
 
-	for_each_child_of_node(node, child) {
+	for_each_available_child_of_node(node, child) {
 		if (of_property_read_u32(child, "qcom,soc-hw-revision", &rev))
 			continue;
 
-		if (rev == adreno_dev->soc_hw_rev)
-			return child;
+		if (rev == adreno_dev->soc_hw_rev) {
+			found = of_node_get(child);
+			break;
+		}
 	}
 
-	dev_warn(KGSL_DEVICE(adreno_dev)->dev,
-		      "No matching SOC HW revision found for efused HW rev=%u\n",
-		      adreno_dev->soc_hw_rev);
-	return NULL;
+	of_node_put(node);
+	if (found == NULL)
+		dev_warn(KGSL_DEVICE(adreno_dev)->dev,
+			 "No matching SOC HW revision found for efused HW rev=%u\n",
+			 adreno_dev->soc_hw_rev);
+	return found;
 }
 
 static void adreno_update_soc_hw_revision_quirks(
 		struct adreno_device *adreno_dev, struct platform_device *pdev)
 {
-	struct device_node *node;
+	struct device_node *rev_node, *node;
 	int i;
 
-	node = adreno_get_soc_hw_revision_node(adreno_dev, pdev);
-	if (node == NULL)
+	rev_node = adreno_get_soc_hw_revision_node(adreno_dev, pdev);
+	if (rev_node == NULL)
 		node = pdev->dev.of_node;
+	else
+		node = rev_node;
 
 	/* get chip id, fall back to parent if revision node does not have it */
 	if (of_property_read_u32(node, "qcom,chipid", &adreno_dev->chipid)) {
@@ -800,6 +806,8 @@ static void adreno_update_soc_hw_revision_quirks(
 		if (of_property_read_bool(node, adreno_quirks[i].prop))
 			adreno_dev->quirks |= adreno_quirks[i].quirk;
 	}
+
+	of_node_put(rev_node);
 }
 
 static int adreno_identify_gpu(struct adreno_device *adreno_dev)
@@ -905,7 +913,7 @@ static void adreno_of_get_ca_aware_properties(struct adreno_device *adreno_dev,
 			&pwrscale->ctxt_aware_busy_penalty))
 			pwrscale->ctxt_aware_busy_penalty = 12000;
 
-		node = of_find_node_by_name(parent, "qcom,gpu-pwrlevel-bins");
+		node = of_get_child_by_name(parent, "qcom,gpu-pwrlevel-bins");
 		if (node == NULL) {
 			adreno_of_get_ca_target_pwrlevel(adreno_dev, parent);
 			return;
@@ -918,11 +926,13 @@ static void adreno_of_get_ca_aware_properties(struct adreno_device *adreno_dev,
 			if (bin == adreno_dev->speed_bin) {
 				adreno_of_get_ca_target_pwrlevel(adreno_dev,
 					child);
+				of_node_put(node);
 				return;
 			}
 		}
 
 		pwrscale->ctxt_aware_target_pwrlevel = 1;
+		of_node_put(node);
 	}
 }
 
@@ -937,11 +947,17 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 	/* ADD the GPU OPP table if we define it */
 	if (of_find_property(device->pdev->dev.of_node,
 			"operating-points-v2", NULL)) {
-		ret = dev_pm_opp_of_add_table(&device->pdev->dev);
-		if (ret) {
-			dev_err(device->dev,
-				"Unable to set the GPU OPP table: %d\n", ret);
-			return ret;
+		static bool opp_table_added;
+
+		if (!opp_table_added) {
+			ret = dev_pm_opp_of_add_table(&device->pdev->dev);
+			if (ret) {
+				dev_err(device->dev,
+					"Unable to set the GPU OPP table: %d\n",
+					ret);
+				return ret;
+			}
+			opp_table_added = true;
 		}
 	}
 
@@ -1055,7 +1071,7 @@ static int adreno_of_get_legacy_pwrlevels(struct adreno_device *adreno_dev,
 	struct device_node *node;
 	int ret;
 
-	node = of_find_node_by_name(parent, "qcom,gpu-pwrlevels");
+	node = of_get_child_by_name(parent, "qcom,gpu-pwrlevels");
 
 	if (node == NULL) {
 		dev_err(KGSL_DEVICE(adreno_dev)->dev,
@@ -1064,8 +1080,10 @@ static int adreno_of_get_legacy_pwrlevels(struct adreno_device *adreno_dev,
 	}
 
 	ret = adreno_of_parse_pwrlevels(adreno_dev, node);
-	if (ret)
+	if (ret) {
+		of_node_put(node);
 		return ret;
+	}
 
 	adreno_of_get_initial_pwrlevel(adreno_dev, parent);
 
@@ -1073,6 +1091,7 @@ static int adreno_of_get_legacy_pwrlevels(struct adreno_device *adreno_dev,
 
 	adreno_of_get_bimc_iface_clk(adreno_dev, parent);
 
+	of_node_put(node);
 	return 0;
 }
 
@@ -1082,7 +1101,7 @@ static int adreno_of_get_pwrlevels(struct adreno_device *adreno_dev,
 	struct device_node *node, *child;
 	unsigned int bin = 0;
 
-	node = of_find_node_by_name(parent, "qcom,gpu-pwrlevel-bins");
+	node = of_get_child_by_name(parent, "qcom,gpu-pwrlevel-bins");
 	if (node == NULL)
 		return adreno_of_get_legacy_pwrlevels(adreno_dev, parent);
 
@@ -1095,8 +1114,10 @@ static int adreno_of_get_pwrlevels(struct adreno_device *adreno_dev,
 			int ret;
 
 			ret = adreno_of_parse_pwrlevels(adreno_dev, child);
-			if (ret)
+			if (ret) {
+				of_node_put(node);
 				return ret;
+			}
 
 			adreno_of_get_initial_pwrlevel(adreno_dev, child);
 
@@ -1109,10 +1130,12 @@ static int adreno_of_get_pwrlevels(struct adreno_device *adreno_dev,
 			adreno_of_get_limits(adreno_dev, parent);
 			adreno_of_get_limits(adreno_dev, child);
 
+			of_node_put(node);
 			return 0;
 		}
 	}
 
+	of_node_put(node);
 	dev_err(KGSL_DEVICE(adreno_dev)->dev,
 		"GPU speed_bin:%d mismatch for efused bin:%d\n",
 		adreno_dev->speed_bin, bin);
@@ -1124,7 +1147,7 @@ l3_pwrlevel_probe(struct kgsl_device *device, struct device_node *node)
 {
 	struct device_node *pwrlevel_node, *child;
 
-	pwrlevel_node = of_find_node_by_name(node, "qcom,l3-pwrlevels");
+	pwrlevel_node = of_get_child_by_name(node, "qcom,l3-pwrlevels");
 
 	if (pwrlevel_node == NULL)
 		return;
@@ -1133,7 +1156,7 @@ l3_pwrlevel_probe(struct kgsl_device *device, struct device_node *node)
 		unsigned int index;
 
 		if (of_property_read_u32(child, "reg", &index))
-			return;
+			break;
 		if (index >= MAX_L3_LEVELS)
 			continue;
 
@@ -1144,6 +1167,8 @@ l3_pwrlevel_probe(struct kgsl_device *device, struct device_node *node)
 				&device->l3_freq[index]))
 			continue;
 	}
+
+	of_node_put(pwrlevel_node);
 
 	device->l3_clk = devm_clk_get(&device->pdev->dev, "l3_vote");
 
@@ -2612,6 +2637,8 @@ static int adreno_prop_s32(struct kgsl_device *device,
 		val = MMU_FEATURE(&device->mmu, KGSL_MMU_PAGED);
 	else if (param->type == KGSL_PROP_INTERRUPT_WAITS)
 		val = 1;
+	else if (param->type == KGSL_PROP_IB_TIMEOUT)
+		val = adreno_drawobj_timeout;
 
 	return copy_prop(param, &val, sizeof(val));
 }
@@ -2693,6 +2720,7 @@ static const struct {
 	{ KGSL_PROP_DEVICE_SHADOW, adreno_prop_device_shadow },
 	{ KGSL_PROP_DEVICE_QDSS_STM, adreno_prop_device_qdss_stm },
 	{ KGSL_PROP_DEVICE_QTIMER, adreno_prop_device_qtimer },
+	{ KGSL_PROP_IB_TIMEOUT, adreno_prop_s32 },
 	{ KGSL_PROP_MMU_ENABLE, adreno_prop_s32 },
 	{ KGSL_PROP_INTERRUPT_WAITS, adreno_prop_s32 },
 	{ KGSL_PROP_UCHE_GMEM_VADDR, adreno_prop_uche_gmem_addr },

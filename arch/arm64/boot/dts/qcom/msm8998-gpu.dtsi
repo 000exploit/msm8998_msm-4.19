@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * MSM8998 GPU / KGSL / GPUCC device tree nodes.
+ *
+ * Hardware data (registers, interrupts, GPU SMMU implementation registers,
+ * PM8005 GPU supply) taken from the downstream msm-4.4 msm8998-gpu.dtsi,
+ * msm-arm-smmu-impl-defs-8998.dtsi and msm-pm8005.dtsi.
+ */
+#include <dt-bindings/clock/qcom,gcc-msm8998.h>
+#include <dt-bindings/clock/qcom,gpucc-msm8998.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/spmi/spmi.h>
+
+&spmi_bus {
+	pm8005_5: qcom,pm8005@5 {
+		compatible = "qcom,pm8005", "qcom,spmi-pmic";
+		reg = <0x5 SPMI_USID>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		/* PM8005 S1 + S4 = 2 phase VDD_GFX supply */
+		pm8005_s1: regulator@1400 {
+			compatible = "qcom,qpnp-regulator";
+			reg = <0x1400 0x100>;
+			regulator-name = "pm8005_s1";
+			regulator-min-microvolt = <524000>;
+			regulator-max-microvolt = <1100000>;
+			qcom,enable-time = <500>;
+			status = "okay";
+		};
+	};
+};
+
+&soc {
+	pil_gpu: qcom,kgsl-hyp {
+		compatible = "qcom,pil-tz-generic";
+		qcom,pas-id = <13>;
+		qcom,mas-crypto = <&mas_crypto_c0>;
+		qcom,firmware-name = "a540_zap";
+	};
+
+	gpucc: clock-controller@5065000 {
+		compatible = "qcom,msm8998-gpucc";
+		reg = <0x05065000 0x9000>;
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+
+		clocks = <&xo_board>, <&clock_gcc GCC_GPU_GPLL0_CLK>;
+		clock-names = "xo", "gpll0";
+
+		/*
+		 * VDD_GFX corner voltages for the GFX3D clock (PM8005 S1).
+		 * Values follow the msm8998 v2 GPU CPR corner ceilings.
+		 */
+		vdd_gfx-supply = <&pm8005_s1>;
+		qcom,gfxfreq-corner =
+			<        0   524000>,
+			<257000000   724000>,
+			<342000000   772000>,
+			<414000000   832000>,
+			<515000000   916000>,
+			<596000000   968000>,
+			<670000000  1024000>,
+			<710000000  1088000>;
+	};
+
+	/* GPU GDSC regulators */
+	gpu_cx_hw_ctrl: syscon@5066008 {
+		compatible = "syscon";
+		reg = <0x05066008 0x4>;
+	};
+
+	gdsc_gpu_cx: qcom,gdsc@5066004 {
+		compatible = "qcom,gdsc";
+		regulator-name = "gdsc_gpu_cx";
+		reg = <0x05066004 0x4>;
+		hw-ctrl-addr = <&gpu_cx_hw_ctrl>;
+		qcom,no-status-check-on-disable;
+		qcom,gds-timeout = <2000>;
+		status = "okay";
+	};
+
+	gpu_gx_domain_addr: syscon@5065130 {
+		compatible = "syscon";
+		reg = <0x05065130 0x4>;
+	};
+
+	gpu_gx_sw_reset: syscon@5066090 {
+		compatible = "syscon";
+		reg = <0x05066090 0x4>;
+	};
+
+	gdsc_gpu_gx: qcom,gdsc@5066094 {
+		compatible = "qcom,gdsc";
+		regulator-name = "gdsc_gpu_gx";
+		reg = <0x05066094 0x4>;
+		domain-addr = <&gpu_gx_domain_addr>;
+		sw-reset = <&gpu_gx_sw_reset>;
+		qcom,retain-periph;
+		qcom,reset-aon-logic;
+		clock-names = "core_root_clk";
+		clocks = <&gpucc GFX3D_CLK_SRC>;
+		qcom,force-enable-root-clk;
+		parent-supply = <&pm8005_s1>;
+		status = "okay";
+	};
+
+	kgsl_smmu: arm,smmu-kgsl@5040000 {
+		compatible = "qcom,smmu-v2";
+		reg = <0x05040000 0x10000>;
+		#iommu-cells = <1>;
+		qcom,tz-device-id = "GPU";
+		qcom,dynamic;
+		qcom,use-3-lvl-tables;
+		qcom,disable-atos;
+		qcom,regulator-names = "vdd";
+		#global-interrupts = <0>;
+		interrupts = <GIC_SPI 329 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 330 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 331 IRQ_TYPE_EDGE_RISING>;
+		qcom,deferred-regulator-disable-delay = <80>;
+		vdd-supply = <&gdsc_gpu_cx>;
+		clocks = <&clock_gcc GCC_GPU_CFG_AHB_CLK>,
+			 <&clock_gcc GCC_BIMC_GFX_CLK>,
+			 <&clock_gcc GCC_GPU_BIMC_GFX_CLK>;
+		clock-names = "gcc_gpu_cfg_ahb_clk",
+			      "gcc_bimc_gfx_clk",
+			      "gcc_gpu_bimc_gfx_clk";
+		#clock-cells = <1>;
+
+		attach-impl-defs = <0x6000 0x2378>,
+				   <0x6060 0x1055>,
+				   <0x6470 0x110011>,
+				   <0x6478 0x0>,
+				   <0x647c 0x1000100>,
+				   <0x6480 0x81108110>,
+				   <0x6484 0x81108110>,
+				   <0x6488 0x3e003e0>,
+				   <0x648c 0x3e003e0>,
+				   <0x6490 0x80008010>,
+				   <0x6494 0x8020>,
+				   <0x649c 0x6>,
+				   <0x6800 0x6>,
+				   <0x6900 0x3ff>,
+				   <0x6924 0x604>,
+				   <0x6928 0x11000>,
+				   <0x6930 0x800>,
+				   <0x6960 0x3>,
+				   <0x6b64 0x1a5551>,
+				   <0x6b68 0x2aaa2f82>;
+	};
+
+	msm_bus: qcom,kgsl-busmon {
+		label = "kgsl-busmon";
+		compatible = "qcom,kgsl-busmon";
+	};
+
+	gpu_bw_tbl: gpu-bw-tbl {
+		compatible = "operating-points-v2";
+		opp-0    { opp-hz = /bits/ 64 <0>;     }; /* off */
+		opp-100  { opp-hz = /bits/ 64 <762>;   }; /* 100 MHz */
+		opp-150  { opp-hz = /bits/ 64 <1144>;  }; /* 150 MHz */
+		opp-200  { opp-hz = /bits/ 64 <1525>;  }; /* 200 MHz */
+		opp-300  { opp-hz = /bits/ 64 <2288>;  }; /* 300 MHz */
+		opp-412  { opp-hz = /bits/ 64 <3143>;  }; /* 412 MHz */
+		opp-547  { opp-hz = /bits/ 64 <4173>;  }; /* 547 MHz */
+		opp-681  { opp-hz = /bits/ 64 <5195>;  }; /* 681 MHz */
+		opp-768  { opp-hz = /bits/ 64 <5859>;  }; /* 768 MHz */
+		opp-1017 { opp-hz = /bits/ 64 <7759>;  }; /* 1017 MHz */
+		opp-1296 { opp-hz = /bits/ 64 <9887>;  }; /* 1296 MHz */
+		opp-1555 { opp-hz = /bits/ 64 <11863>; }; /* 1555 MHz */
+		opp-1804 { opp-hz = /bits/ 64 <13763>; }; /* 1804 MHz */
+	};
+
+	gpubw: qcom,gpubw {
+		compatible = "qcom,devbw";
+		governor = "bw_vbif";
+		qcom,src-dst-ports = <26 512>;
+		operating-points-v2 = <&gpu_bw_tbl>;
+		qcom,active-only;
+	};
+
+	msm_gpu: qcom,kgsl-3d0@5000000 {
+		label = "kgsl-3d0";
+		compatible = "qcom,kgsl-3d0", "qcom,kgsl-3d";
+		status = "okay";
+		reg = <0x05000000 0x40000>;
+		reg-names = "kgsl_3d0_reg_memory";
+		interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "kgsl_3d0_irq";
+		qcom,id = <0>;
+
+		qcom,chipid = <0x05040001>;
+		qcom,initial-pwrlevel = <6>;
+
+		operating-points-v2 = <&gpu_opp_table>;
+
+		qcom,idle-timeout = <80>;
+		qcom,no-nap;
+
+		qcom,highest-bank-bit = <15>;
+		qcom,snapshot-size = <1048576>;
+
+		qcom,gpu-qdss-stm = <0x161c0000 0x40000>;
+		qcom,gpu-qtimer = <0x17921000 0x1000>;
+
+		qcom,l2pc-cpu-mask = <0x000000f0>;
+		qcom,gpu-quirk-lmloadkill-disable;
+
+		qcom,gpmu-tsens = <0x000c000d>;
+		qcom,max-power = <5448>;
+		qcom,gpmu-firmware = "a540_gpmu.fw2";
+		qcom,gpmu-version = <3 0>;
+		qcom,zap-shader = "a540_zap";
+		qcom,gpu-efuse-leakage = <0x00070130 24>;
+		qcom,base-leakage-coefficient = <34>;
+		qcom,lm-limit = <6000>;
+
+		clocks = <&gpucc GFX3D_CLK>,
+			 <&clock_gcc GCC_GPU_CFG_AHB_CLK>,
+			 <&gpucc RBBMTIMER_CLK>,
+			 <&clock_gcc GCC_BIMC_GFX_CLK>,
+			 <&clock_gcc GCC_GPU_BIMC_GFX_CLK>,
+			 <&gpucc GFX3D_ISENSE_CLK>,
+			 <&gpucc RBCPR_CLK>;
+		clock-names = "core_clk", "iface_clk", "rbbmtimer_clk",
+			      "mem_clk", "mem_iface_clk", "isense_clk",
+			      "rbcpr_clk";
+
+		qcom,isense-clk-on-level = <1>;
+
+		qcom,gpubw-dev = <&gpubw>;
+		qcom,bus-control;
+		qcom,msm-bus,name = "grp3d";
+		qcom,bus-width = <32>;
+		qcom,msm-bus,num-cases = <13>;
+		qcom,msm-bus,num-paths = <1>;
+		qcom,msm-bus,vectors-KBps =
+				<26 512 0 0>,
+				<26 512 0 800000>,
+				<26 512 0 1200000>,
+				<26 512 0 1600000>,
+				<26 512 0 2400000>,
+				<26 512 0 3296000>,
+				<26 512 0 4376000>,
+				<26 512 0 5448000>,
+				<26 512 0 6144000>,
+				<26 512 0 8136000>,
+				<26 512 0 10368000>,
+				<26 512 0 12440000>,
+				<26 512 0 14432000>;
+
+		regulator-names = "vddcx", "vdd";
+		vddcx-supply = <&gdsc_gpu_cx>;
+		vdd-supply = <&gdsc_gpu_gx>;
+
+		qcom,gpu-mempools {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "qcom,gpu-mempools";
+
+			qcom,gpu-mempool@0 {
+				reg = <0>;
+				qcom,mempool-page-size = <4096>;
+				qcom,mempool-reserved = <2048>;
+				qcom,mempool-allocate;
+			};
+			qcom,gpu-mempool@1 {
+				reg = <1>;
+				qcom,mempool-page-size = <8192>;
+				qcom,mempool-reserved = <1024>;
+				qcom,mempool-allocate;
+			};
+			qcom,gpu-mempool@2 {
+				reg = <2>;
+				qcom,mempool-page-size = <65536>;
+				qcom,mempool-reserved = <256>;
+			};
+			qcom,gpu-mempool@3 {
+				reg = <3>;
+				qcom,mempool-page-size = <1048576>;
+				qcom,mempool-reserved = <32>;
+			};
+		};
+
+		qcom,gpu-pwrlevels {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "qcom,gpu-pwrlevels";
+
+			qcom,gpu-pwrlevel@0 {
+				reg = <0>;
+				qcom,gpu-freq = <710000000>;
+				qcom,bus-freq = <12>;
+				qcom,bus-min = <12>;
+				qcom,bus-max = <12>;
+			};
+			qcom,gpu-pwrlevel@1 {
+				reg = <1>;
+				qcom,gpu-freq = <670000000>;
+				qcom,bus-freq = <12>;
+				qcom,bus-min = <11>;
+				qcom,bus-max = <12>;
+			};
+			qcom,gpu-pwrlevel@2 {
+				reg = <2>;
+				qcom,gpu-freq = <596000000>;
+				qcom,bus-freq = <11>;
+				qcom,bus-min = <9>;
+				qcom,bus-max = <12>;
+			};
+			qcom,gpu-pwrlevel@3 {
+				reg = <3>;
+				qcom,gpu-freq = <515000000>;
+				qcom,bus-freq = <11>;
+				qcom,bus-min = <9>;
+				qcom,bus-max = <12>;
+			};
+			qcom,gpu-pwrlevel@4 {
+				reg = <4>;
+				qcom,gpu-freq = <414000000>;
+				qcom,bus-freq = <9>;
+				qcom,bus-min = <8>;
+				qcom,bus-max = <11>;
+			};
+			qcom,gpu-pwrlevel@5 {
+				reg = <5>;
+				qcom,gpu-freq = <342000000>;
+				qcom,bus-freq = <8>;
+				qcom,bus-min = <5>;
+				qcom,bus-max = <9>;
+			};
+			qcom,gpu-pwrlevel@6 {
+				reg = <6>;
+				qcom,gpu-freq = <257000000>;
+				qcom,bus-freq = <5>;
+				qcom,bus-min = <3>;
+				qcom,bus-max = <8>;
+			};
+			qcom,gpu-pwrlevel@7 {
+				reg = <7>;
+				qcom,gpu-freq = <27000000>;
+				qcom,bus-freq = <0>;
+				qcom,bus-min = <0>;
+				qcom,bus-max = <0>;
+			};
+		};
+
+		gpu_opp_table: opp-table {
+			compatible = "operating-points-v2";
+
+			opp-257000000 {
+				opp-hz = /bits/ 64 <257000000>;
+				opp-microvolt = <724000>;
+			};
+			opp-342000000 {
+				opp-hz = /bits/ 64 <342000000>;
+				opp-microvolt = <772000>;
+			};
+			opp-414000000 {
+				opp-hz = /bits/ 64 <414000000>;
+				opp-microvolt = <832000>;
+			};
+			opp-515000000 {
+				opp-hz = /bits/ 64 <515000000>;
+				opp-microvolt = <916000>;
+			};
+			opp-596000000 {
+				opp-hz = /bits/ 64 <596000000>;
+				opp-microvolt = <968000>;
+			};
+			opp-670000000 {
+				opp-hz = /bits/ 64 <670000000>;
+				opp-microvolt = <1024000>;
+			};
+			opp-710000000 {
+				opp-hz = /bits/ 64 <710000000>;
+				opp-microvolt = <1088000>;
+			};
+		};
+	};
+
+	kgsl_msm_iommu: qcom,kgsl-iommu {
+		compatible = "qcom,kgsl-smmu-v2";
+
+		reg = <0x05040000 0x10000>;
+		qcom,protect = <0x40000 0x10000>;
+		qcom,micro-mmu-control = <0x6000>;
+
+		clocks = <&clock_gcc GCC_GPU_CFG_AHB_CLK>,
+			 <&clock_gcc GCC_BIMC_GFX_CLK>,
+			 <&clock_gcc GCC_GPU_BIMC_GFX_CLK>;
+		clock-names = "iface_clk", "mem_clk", "mem_iface_clk";
+
+		qcom,secure_align_mask = <0xfff>;
+		qcom,retention;
+		qcom,hyp_secure_alloc;
+
+		gfx3d_user: gfx3d_user {
+			compatible = "qcom,smmu-kgsl-cb";
+			label = "gfx3d_user";
+			iommus = <&kgsl_smmu 0>;
+			qcom,iommu-dma = "disabled";
+			qcom,gpu-offset = <0x48000>;
+		};
+
+		gfx3d_secure: gfx3d_secure {
+			compatible = "qcom,smmu-kgsl-cb";
+			label = "gfx3d_secure";
+			iommus = <&kgsl_smmu 2>;
+			qcom,iommu-dma = "disabled";
+		};
+	};
+};

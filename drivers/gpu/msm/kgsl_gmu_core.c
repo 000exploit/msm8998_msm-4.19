@@ -45,16 +45,22 @@ const char *gmu_core_oob_type_str(enum oob_request req)
 
 int gmu_core_probe(struct kgsl_device *device)
 {
-	struct device_node *node;
-	struct gmu_core_ops *gmu_core_ops;
+	struct device_node *node = NULL;
+	struct gmu_core_ops *gmu_core_ops = NULL;
 	int i = 0, ret = -ENXIO;
+	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
+	bool has_gmu = ADRENO_FEATURE(adreno_dev, ADRENO_GPMU) &&
+			ADRENO_GPUREV(adreno_dev) >= 600;
 
-	device->gmu_core.flags = ADRENO_FEATURE(ADRENO_DEVICE(device),
-			ADRENO_GPMU) ? BIT(GMU_GPMU) : 0;
+	/*
+	 * A5xx has an internal GPMU managed by the a5xx code itself, not a
+	 * standalone GMU device.  Only A6xx+ uses the GMU core framework.
+	 */
+	device->gmu_core.flags = has_gmu ? BIT(GMU_GPMU) : 0;
 
 	for (i = 0; i < ARRAY_SIZE(gmu_subtypes); i++) {
-		node = of_find_compatible_node(device->pdev->dev.of_node,
-				NULL, gmu_subtypes[i].compat);
+		node = of_get_compatible_child(device->pdev->dev.of_node,
+				gmu_subtypes[i].compat);
 
 		if (node != NULL) {
 			gmu_core_ops = gmu_subtypes[i].core_ops;
@@ -65,8 +71,8 @@ int gmu_core_probe(struct kgsl_device *device)
 
 	/* No GMU in dt, no worries...hopefully */
 	if (node == NULL) {
-		/* If we are trying to use GPMU and no GMU, that's bad */
-		if (device->gmu_core.flags & BIT(GMU_GPMU))
+		/* If we are trying to use GMU and no GMU, that's bad */
+		if (has_gmu)
 			return ret;
 		/* Otherwise it's ok and nothing to do */
 		return 0;
@@ -78,6 +84,7 @@ int gmu_core_probe(struct kgsl_device *device)
 			device->gmu_core.core_ops = gmu_core_ops;
 	}
 
+	of_node_put(node);
 	return ret;
 }
 

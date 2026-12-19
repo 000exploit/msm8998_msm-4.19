@@ -419,8 +419,8 @@ int adreno_coresight_init(struct adreno_device *adreno_dev)
 	int i = 0;
 	struct device_node *node, *child;
 
-	node = of_find_compatible_node(device->pdev->dev.of_node,
-					NULL, "qcom,gpu-coresight");
+	node = of_get_compatible_child(device->pdev->dev.of_node,
+					"qcom,gpu-coresight");
 
 	for_each_child_of_node(node, child) {
 		memset(&desc, 0, sizeof(desc));

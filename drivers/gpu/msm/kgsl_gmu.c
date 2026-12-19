@@ -343,10 +343,11 @@ static int gmu_iommu_init(struct gmu_device *gmu, struct device_node *node)
 	of_platform_populate(node, NULL, NULL, &gmu->pdev->dev);
 
 	for (i = 0; i < ARRAY_SIZE(cbs); i++) {
-		child = of_find_compatible_node(node, NULL, cbs[i].compatible);
+		child = of_get_compatible_child(node, cbs[i].compatible);
 		if (child) {
 			ctx = &gmu_ctx[cbs[i].index];
 			ret = gmu_iommu_cb_probe(gmu, ctx, child);
+			of_node_put(child);
 			if (ret)
 				return ret;
 			iommu_set_fault_handler(ctx->domain,

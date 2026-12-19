@@ -525,11 +525,11 @@ static void kgsl_of_get_mempools(struct device_node *parent)
 	 * then fallback to default pool configuration.
 	 */
 	if (totalram_pages < (SZ_2G >> PAGE_SHIFT))
-		node = of_find_compatible_node(parent, NULL,
+		node = of_get_compatible_child(parent,
 				"qcom,gpu-mempools-lowmem");
 
 	if (node == NULL)
-		node = of_find_compatible_node(parent, NULL,
+		node = of_get_compatible_child(parent,
 				"qcom,gpu-mempools");
 
 	if (node != NULL) {
@@ -537,6 +537,7 @@ static void kgsl_of_get_mempools(struct device_node *parent)
 		of_property_read_u32(node, "qcom,mempool-max-pages",
 				&kgsl_pool_max_pages);
 		kgsl_of_parse_mempools(node);
+		of_node_put(node);
 	}
 }
 

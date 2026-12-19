@@ -2756,11 +2756,15 @@ static int kgsl_iommu_probe(struct kgsl_device *device)
 	for (i = 0; i < ARRAY_SIZE(kgsl_dt_devices); i++) {
 		struct device_node *node;
 
-		node = of_find_compatible_node(device->pdev->dev.of_node,
-			NULL, kgsl_dt_devices[i].compat);
+		node = of_find_compatible_node(NULL, NULL,
+			kgsl_dt_devices[i].compat);
 
-		if (node != NULL)
-			return kgsl_dt_devices[i].probe(device, node);
+		if (node != NULL) {
+			int ret = kgsl_dt_devices[i].probe(device, node);
+
+			of_node_put(node);
+			return ret;
+		}
 	}
 
 	return -ENODEV;

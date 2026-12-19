@@ -2163,4 +2163,5 @@
 #include "msm8998-bus.dtsi"
 #include "msm8998-sde.dtsi"
 #include "msm8998-sde-pll.dtsi"
+#include "msm8998-gpu.dtsi"
 #include "msm8998-ipa.dtsi"

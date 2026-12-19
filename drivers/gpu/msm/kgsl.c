@@ -1393,12 +1393,11 @@ struct msm_bus_scale_pdata *kgsl_get_bus_scale_table(struct kgsl_device *device)
 	snprintf(str, sizeof(str), "qcom,gpu-bus-table-ddr%d",
 		of_fdt_get_ddrtype());
 
-	child = of_find_compatible_node(parent, NULL, str);
+	child = of_get_compatible_child(parent, str);
 
 	/* Go with the first bus table node */
 	if (child == NULL)
-		child = of_find_compatible_node(parent, NULL,
-			"qcom,gpu-bus-table");
+		child = of_get_compatible_child(parent, "qcom,gpu-bus-table");
 
 	if (child) {
 		struct msm_bus_scale_pdata *data = msm_bus_pdata_from_node(
