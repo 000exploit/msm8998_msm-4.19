@@ -4932,7 +4932,13 @@ void ipa3_disable_clks(void)
 	type = gsi_pending_irq_type();
 	if (type) {
 		IPAERR("unexpected gsi irq type: %d\n", type);
-		ipa_assert();
+		/*
+		 * Before ipa3_post_init() registers the GSI device the
+		 * interrupt is not serviced yet; a stale pending status from
+		 * the firmware download must not panic the kernel.
+		 */
+		if (ipa3_ctx->ipa_initialization_complete)
+			ipa_assert();
 	}
 
 	ipa3_ctx->ctrl->ipa3_disable_clks();

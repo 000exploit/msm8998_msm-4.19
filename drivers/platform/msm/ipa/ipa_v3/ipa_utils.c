@@ -4007,11 +4007,12 @@ int ipa3_init_hw(void)
 
 	ipa3_cfg_qsb();
 
-	if (ipa3_ctx->ipa_hw_type < IPA_HW_v4_5) {
+	if (ipa3_ctx->ipa_hw_type >= IPA_HW_v3_5 &&
+		ipa3_ctx->ipa_hw_type < IPA_HW_v4_5) {
 		/* set aggr granularity for 0.5 msec*/
 		cnt_cfg.aggr_granularity = GRAN_VALUE_500_USEC;
 		ipahal_write_reg_fields(IPA_COUNTER_CFG, &cnt_cfg);
-	} else {
+	} else if (ipa3_ctx->ipa_hw_type >= IPA_HW_v4_5) {
 		ipa_cfg_qtime();
 	}
 
@@ -5614,6 +5615,102 @@ int ipa3_straddle_boundary(u32 start, u32 end, u32 boundary)
 		return 0;
 }
 
+/* IPA 3.1 SRAM memory partition for msm8998 (from downstream DT) */
+static struct ipa3_mem_partition ipa_3_1_mem_part = {
+	.ofst_start = 0x280,
+	.v4_flt_hash_ofst = 0x288,
+	.v4_flt_hash_size = 0x78,
+	.v4_flt_hash_size_ddr = 0x4000,
+	.v4_flt_nhash_ofst = 0x308,
+	.v4_flt_nhash_size = 0x78,
+	.v4_flt_nhash_size_ddr = 0x4000,
+	.v6_flt_hash_ofst = 0x388,
+	.v6_flt_hash_size = 0x78,
+	.v6_flt_hash_size_ddr = 0x4000,
+	.v6_flt_nhash_ofst = 0x408,
+	.v6_flt_nhash_size = 0x78,
+	.v6_flt_nhash_size_ddr = 0x4000,
+	.v4_rt_num_index = 0xf,
+	.v4_modem_rt_index_lo = 0x0,
+	.v4_modem_rt_index_hi = 0x7,
+	.v4_apps_rt_index_lo = 0x8,
+	.v4_apps_rt_index_hi = 0xe,
+	.v4_rt_hash_ofst = 0x488,
+	.v4_rt_hash_size = 0x78,
+	.v4_rt_hash_size_ddr = 0x4000,
+	.v4_rt_nhash_ofst = 0x508,
+	.v4_rt_nhash_size = 0x78,
+	.v4_rt_nhash_size_ddr = 0x4000,
+	.v6_rt_num_index = 0xf,
+	.v6_modem_rt_index_lo = 0x0,
+	.v6_modem_rt_index_hi = 0x7,
+	.v6_apps_rt_index_lo = 0x8,
+	.v6_apps_rt_index_hi = 0xe,
+	.v6_rt_hash_ofst = 0x588,
+	.v6_rt_hash_size = 0x78,
+	.v6_rt_hash_size_ddr = 0x4000,
+	.v6_rt_nhash_ofst = 0x608,
+	.v6_rt_nhash_size = 0x78,
+	.v6_rt_nhash_size_ddr = 0x4000,
+	.modem_hdr_ofst = 0x688,
+	.modem_hdr_size = 0x140,
+	.apps_hdr_ofst = 0x7c8,
+	.apps_hdr_size = 0x0,
+	.apps_hdr_size_ddr = 0x800,
+	.modem_hdr_proc_ctx_ofst = 0x7d0,
+	.modem_hdr_proc_ctx_size = 0x200,
+	.apps_hdr_proc_ctx_ofst = 0x9d0,
+	.apps_hdr_proc_ctx_size = 0x200,
+	.apps_hdr_proc_ctx_size_ddr = 0x0,
+	.nat_tbl_ofst = 0x0,
+	.nat_tbl_size = 0x0,
+	.modem_comp_decomp_ofst = 0x0,
+	.modem_comp_decomp_size = 0x0,
+	.modem_ofst = 0xbd8,
+	.modem_size = 0x1424,
+	.apps_v4_flt_hash_ofst = 0x1ffc,
+	.apps_v4_flt_hash_size = 0x0,
+	.apps_v4_flt_nhash_ofst = 0x1ffc,
+	.apps_v4_flt_nhash_size = 0x0,
+	.apps_v6_flt_hash_ofst = 0x1ffc,
+	.apps_v6_flt_hash_size = 0x0,
+	.apps_v6_flt_nhash_ofst = 0x1ffc,
+	.apps_v6_flt_nhash_size = 0x0,
+	.uc_info_ofst = 0x80,
+	.uc_info_size = 0x200,
+	.end_ofst = 0x2000,
+	.apps_v4_rt_hash_ofst = 0x1ffc,
+	.apps_v4_rt_hash_size = 0x0,
+	.apps_v4_rt_nhash_ofst = 0x1ffc,
+	.apps_v4_rt_nhash_size = 0x0,
+	.apps_v6_rt_hash_ofst = 0x1ffc,
+	.apps_v6_rt_hash_size = 0x0,
+	.apps_v6_rt_nhash_ofst = 0x1ffc,
+	.apps_v6_rt_nhash_size = 0x0,
+	.uc_descriptor_ram_ofst = 0x0,
+	.uc_descriptor_ram_size = 0x0,
+	.pdn_config_ofst = 0x0,
+	.pdn_config_size = 0x0,
+	.stats_quota_q6_ofst = 0x0,
+	.stats_quota_q6_size = 0x0,
+	.stats_quota_ap_ofst = 0x0,
+	.stats_quota_ap_size = 0x0,
+	.stats_tethering_ofst = 0x0,
+	.stats_tethering_size = 0x0,
+	.stats_fnr_ofst = 0x0,
+	.stats_fnr_size = 0x0,
+	.stats_flt_v4_ofst = 0x0,
+	.stats_flt_v4_size = 0x0,
+	.stats_flt_v6_ofst = 0x0,
+	.stats_flt_v6_size = 0x0,
+	.stats_rt_v4_ofst = 0x0,
+	.stats_rt_v4_size = 0x0,
+	.stats_rt_v6_ofst = 0x0,
+	.stats_rt_v6_size = 0x0,
+	.stats_drop_ofst = 0x0,
+	.stats_drop_size = 0x0,
+};
+
 /**
  * ipa3_init_mem_partition() - Assigns the static memory partition
  * based on the IPA version
@@ -5623,6 +5720,10 @@ int ipa3_straddle_boundary(u32 start, u32 end, u32 boundary)
 int ipa3_init_mem_partition(enum ipa_hw_type type)
 {
 	switch (type) {
+	case IPA_HW_v3_0:
+	case IPA_HW_v3_1:
+		ipa3_ctx->ctrl->mem_partition = &ipa_3_1_mem_part;
+		break;
 	case IPA_HW_v4_1:
 		ipa3_ctx->ctrl->mem_partition = &ipa_4_1_mem_part;
 		break;
@@ -5642,8 +5743,6 @@ int ipa3_init_mem_partition(enum ipa_hw_type type)
 	case IPA_HW_v2_1:
 	case IPA_HW_v2_5:
 	case IPA_HW_v2_6L:
-	case IPA_HW_v3_0:
-	case IPA_HW_v3_1:
 	case IPA_HW_v3_5:
 	case IPA_HW_v3_5_1:
 	case IPA_HW_v4_0:

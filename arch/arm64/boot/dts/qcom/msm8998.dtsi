@@ -2109,6 +2109,17 @@
 			#interrupt-cells = <2>;
 		};
 
+		smp2p_ipa_1_out: qcom,smp2p-ipa-1-out {
+			qcom,entry-name = "ipa";
+			#qcom,smem-state-cells = <1>;
+		};
+
+		smp2p_ipa_1_in: qcom,smp2p-ipa-1-in {
+			qcom,entry-name = "ipa";
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
 		smp2p_wlan_1_in: qcom,smp2p-wlan-1-in {
 			qcom,entry-name = "wlan";
 			interrupt-controller;
@@ -2152,3 +2163,4 @@
 #include "msm8998-bus.dtsi"
 #include "msm8998-sde.dtsi"
 #include "msm8998-sde-pll.dtsi"
+#include "msm8998-ipa.dtsi"
