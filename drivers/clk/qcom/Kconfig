@@ -247,6 +247,14 @@ config MSM_MMCC_8998
 	  Say Y if you want to support multimedia devices such as display,
 	  graphics, video encode/decode, camera, etc.
 
+config MSM_GPUCC_8998
+	tristate "MSM8998 Graphics Clock Controller"
+	select MSM_GCC_8998
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the graphics clock controller on msm8998 devices.
+	  Say Y if you want to support GPU devices such as Adreno.
+
 config SDM_GCC_845
 	tristate "SDM845 Global Clock Controller"
 	select QCOM_GDSC
