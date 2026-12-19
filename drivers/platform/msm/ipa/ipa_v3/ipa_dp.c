@@ -1362,7 +1362,6 @@ int ipa3_teardown_sys_pipe(u32 clnt_hdl)
 
 	if (result != GSI_STATUS_SUCCESS) {
 		IPAERR("GSI stop chan err: %d.\n", result);
-		ipa_assert();
 		return result;
 	}
 
@@ -1395,7 +1394,6 @@ int ipa3_teardown_sys_pipe(u32 clnt_hdl)
 	result = ipa3_reset_gsi_channel(clnt_hdl);
 	if (result != GSI_STATUS_SUCCESS) {
 		IPAERR("Failed to reset chan: %d.\n", result);
-		ipa_assert();
 		return result;
 	}
 	dma_free_coherent(ipa3_ctx->pdev,
@@ -1405,7 +1403,6 @@ int ipa3_teardown_sys_pipe(u32 clnt_hdl)
 	result = gsi_dealloc_channel(ep->gsi_chan_hdl);
 	if (result != GSI_STATUS_SUCCESS) {
 		IPAERR("Failed to dealloc chan: %d.\n", result);
-		ipa_assert();
 		return result;
 	}
 
@@ -1489,13 +1486,11 @@ static int ipa3_teardown_coal_def_pipe(u32 clnt_hdl)
 
 	if (result != GSI_STATUS_SUCCESS) {
 		IPAERR("GSI stop chan err: %d.\n", result);
-		ipa_assert();
 		return result;
 	}
 	result = ipa3_reset_gsi_channel(clnt_hdl);
 	if (result != GSI_STATUS_SUCCESS) {
 		IPAERR("Failed to reset chan: %d.\n", result);
-		ipa_assert();
 		return result;
 	}
 	dma_free_coherent(ipa3_ctx->pdev,
@@ -1505,7 +1500,6 @@ static int ipa3_teardown_coal_def_pipe(u32 clnt_hdl)
 	result = gsi_dealloc_channel(ep->gsi_chan_hdl);
 	if (result != GSI_STATUS_SUCCESS) {
 		IPAERR("Failed to dealloc chan: %d.\n", result);
-		ipa_assert();
 		return result;
 	}
 

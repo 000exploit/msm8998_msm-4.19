@@ -7863,6 +7863,57 @@ int ipa3_stop_gsi_channel(u32 clnt_hdl)
 	return res;
 }
 
+static void ipa3_gsi_poll_after_suspend(struct ipa3_ep_context *ep)
+{
+	bool empty;
+
+	IPADBG("switch ch %ld to poll\n", ep->gsi_chan_hdl);
+	gsi_config_channel_mode(ep->gsi_chan_hdl, GSI_CHAN_MODE_POLL);
+	gsi_is_channel_empty(ep->gsi_chan_hdl, &empty);
+	if (!empty) {
+		IPADBG("ch %ld not empty\n", ep->gsi_chan_hdl);
+		atomic_set(&ipa3_ctx->transport_pm.eot_activity, 1);
+		if (ep->sys &&
+		    !atomic_read(&ep->sys->curr_polling_state)) {
+			ipa3_inc_acquire_wakelock();
+			atomic_set(&ep->sys->curr_polling_state, 1);
+			queue_work(ep->sys->wq, &ep->sys->work);
+		}
+	}
+}
+
+static void _ipa3_suspend_resume_apps_pipe_v31(enum ipa_client_type client,
+								bool suspend)
+{
+	struct ipa_ep_cfg_ctrl cfg;
+	int ipa_ep_idx;
+	struct ipa3_ep_context *ep;
+
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.ipa_ep_suspend = suspend;
+
+	ipa_ep_idx = ipa3_get_ep_mapping(client);
+	if (ipa_ep_idx < 0) {
+		if (client == IPA_CLIENT_APPS_LAN_CONS)
+			IPAERR("IPA client mapping failed\n");
+		else
+			IPADBG("Invalid client.\n");
+		return;
+	}
+
+	ep = &ipa3_ctx->ep[ipa_ep_idx];
+	if (!ep->valid)
+		return;
+
+	IPADBG("%s pipe %d\n", suspend ? "suspend" : "unsuspend", ipa_ep_idx);
+	ipa3_cfg_ep_ctrl(ipa_ep_idx, &cfg);
+	if (suspend)
+		ipa3_gsi_poll_after_suspend(ep);
+	else if (ep->sys && !atomic_read(&ep->sys->curr_polling_state))
+		gsi_config_channel_mode(ep->gsi_chan_hdl,
+					GSI_CHAN_MODE_CALLBACK);
+}
+
 static int _ipa_suspend_resume_pipe(enum ipa_client_type client, bool suspend)
 {
 	int ipa_ep_idx, coal_ep_idx;
@@ -7962,6 +8013,14 @@ void ipa3_force_close_coal(void)
 int ipa3_suspend_apps_pipes(bool suspend)
 {
 	int res;
+
+	if (ipa3_ctx->ipa_hw_type < IPA_HW_v4_0) {
+		_ipa3_suspend_resume_apps_pipe_v31(IPA_CLIENT_APPS_LAN_CONS,
+								suspend);
+		_ipa3_suspend_resume_apps_pipe_v31(IPA_CLIENT_APPS_WAN_CONS,
+								suspend);
+		return 0;
+	}
 
 	/* As per HPG first need start/stop coalescing channel
 	 * then default one. Coalescing client number was greater then
