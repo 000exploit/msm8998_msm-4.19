@@ -1317,6 +1317,7 @@ int pil_boot(struct pil_desc *desc)
 			if (ret)
 				pil_err(desc, "Failed to assign to linux, ret- %d\n",
 								ret);
+			pil_clear_segment(desc);
 		}
 		ret = pil_assign_mem_to_subsys_and_linux(desc,
 				priv->region_start,

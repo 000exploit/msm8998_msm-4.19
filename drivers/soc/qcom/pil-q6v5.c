@@ -218,6 +218,10 @@ void pil_q6v5_halt_axi_port(struct pil_desc *pil, void __iomem *halt_base)
 	int ret;
 	u32 status;
 
+	/* Check if the port is already idle */
+	if (readl_relaxed(halt_base + AXI_IDLE))
+		return;
+
 	/* Assert halt request */
 	writel_relaxed(1, halt_base + AXI_HALTREQ);
 
@@ -436,7 +440,7 @@ static int __pil_q6v55_reset(struct pil_desc *pil)
 
 	trace_pil_func(__func__);
 	/* Override the ACC value if required */
-	if (drv->override_acc)
+	if (drv->override_acc || drv->qdsp6v55)
 		writel_relaxed(QDSP6SS_ACC_OVERRIDE_VAL,
 				drv->reg_base + QDSP6SS_STRAP_ACC);
 
@@ -588,6 +592,8 @@ static int __pil_q6v55_reset(struct pil_desc *pil)
 		for ( ; i >= 0; i--) {
 			val |= BIT(i);
 			writel_relaxed(val, drv->reg_base +
+					QDSP6V6SS_MEM_PWR_CTL);
+			val = readl_relaxed(drv->reg_base +
 					QDSP6V6SS_MEM_PWR_CTL);
 			/*
 			 * Wait for 1us for both memory peripheral and

@@ -369,9 +369,6 @@ int pil_mss_shutdown(struct pil_desc *pil)
 	pil_mss_restart_reg(drv, 1);
 	/* Wait 6 32kHz sleep cycles for reset */
 	udelay(200);
-	ret =  pil_mss_restart_reg(drv, 0);
-	/* Wait 6 32kHz sleep cycles for reset false */
-	udelay(200);
 	pil_mss_pdc_sync(drv, false);
 
 	if (drv->is_booted) {
@@ -414,7 +411,7 @@ int __pil_mss_deinit_image(struct pil_desc *pil, bool err_path)
 	/* In case of any failure where reclaiming MBA and DP memory
 	 * could not happen, free the memory here
 	 */
-	if (drv->q6->mba_dp_virt && !drv->mba_mem_dev_fixed) {
+	if (drv->q6->mba_dp_virt) {
 		if (pil->subsys_vmid > 0)
 			pil_assign_mem_to_linux(pil, drv->q6->mba_dp_phys,
 						drv->q6->mba_dp_size);
@@ -555,7 +552,6 @@ static int pil_mss_reset(struct pil_desc *pil)
 {
 	struct q6v5_data *drv = container_of(pil, struct q6v5_data, desc);
 	phys_addr_t start_addr = pil_get_entry_addr(pil);
-	u32 debug_val = 0;
 	int ret;
 
 	trace_pil_func(__func__);
@@ -570,29 +566,17 @@ static int pil_mss_reset(struct pil_desc *pil)
 	if (ret)
 		goto err_power;
 
+	/* Deassert reset to subsystem and wait for propagation */
+	ret = pil_mss_restart_reg(drv, 0);
+	if (ret)
+		goto err_restart;
+
 	ret = pil_mss_enable_clks(drv);
 	if (ret)
 		goto err_clks;
 
-	if (!pil->minidump_ss || !pil->modem_ssr) {
-		/* Save state of modem debug register before full reset */
-		debug_val = readl_relaxed(drv->reg_base + QDSP6SS_DBG_CFG);
-	}
-
-	/* Assert reset to subsystem */
-	pil_mss_assert_resets(drv);
-	/* Wait 6 32kHz sleep cycles for reset */
-	udelay(200);
-	ret = pil_mss_deassert_resets(drv);
-	if (ret)
-		goto err_restart;
-
-	if (!pil->minidump_ss || !pil->modem_ssr) {
-		writel_relaxed(debug_val, drv->reg_base + QDSP6SS_DBG_CFG);
-		if (modem_dbg_cfg)
-			writel_relaxed(modem_dbg_cfg,
-				drv->reg_base + QDSP6SS_DBG_CFG);
-	}
+	if (modem_dbg_cfg)
+		writel_relaxed(modem_dbg_cfg, drv->reg_base + QDSP6SS_DBG_CFG);
 
 	/* Program Image Address */
 	if (drv->self_auth) {
@@ -638,11 +622,12 @@ static int pil_mss_reset(struct pil_desc *pil)
 
 err_q6v5_reset:
 	modem_log_rmb_regs(drv->rmb_base);
-err_restart:
 	pil_mss_disable_clks(drv);
 	if (drv->ahb_clk_vote)
 		clk_disable_unprepare(drv->ahb_clk);
 err_clks:
+	pil_mss_restart_reg(drv, 1);
+err_restart:
 	pil_mss_power_down(drv);
 err_power:
 	return ret;
@@ -664,8 +649,6 @@ int pil_mss_reset_load_mba(struct pil_desc *pil)
 	struct device *dma_dev = md->mba_mem_dev_fixed ?: &md->mba_mem_dev;
 
 	trace_pil_func(__func__);
-	if (drv->mba_dp_virt && md->mba_mem_dev_fixed)
-		goto mss_reset;
 	fw_name_p = drv->non_elf_image ? fw_name_legacy : fw_name;
 	ret = request_firmware(&fw, fw_name_p, pil->dev);
 	if (ret) {
@@ -922,7 +905,7 @@ fail:
 		if (pil->subsys_vmid > 0)
 			pil_assign_mem_to_linux(pil, drv->q6->mba_dp_phys,
 						drv->q6->mba_dp_size);
-		if (drv->q6->mba_dp_virt && !drv->mba_mem_dev_fixed) {
+		if (drv->q6->mba_dp_virt) {
 			dma_free_attrs(dma_dev, drv->q6->mba_dp_size,
 				drv->q6->mba_dp_virt, drv->q6->mba_dp_phys,
 				drv->attrs_dma);
@@ -992,7 +975,7 @@ static int pil_msa_mba_auth(struct pil_desc *pil)
 	}
 
 	if (drv->q6) {
-		if (drv->q6->mba_dp_virt && !drv->mba_mem_dev_fixed) {
+		if (drv->q6->mba_dp_virt) {
 			/* Reclaim MBA and DP (if allocated) memory. */
 			if (pil->subsys_vmid > 0)
 				pil_assign_mem_to_linux(pil,
