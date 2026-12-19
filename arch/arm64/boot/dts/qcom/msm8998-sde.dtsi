@@ -94,6 +94,7 @@
 		qcom,sde-qseed-type = "qseedv3";
 		qcom,sde-csc-type = "csc-10bit";
 		qcom,sde-highest-bank-bit = <0x2>;
+		qcom,sde-ubwc-version = <0x100>;
 		qcom,sde-dram-channels = <2>;
 		qcom,sde-panic-per-pipe;
 		qcom,sde-has-cdp;
