@@ -901,6 +901,14 @@ static int drm_atomic_plane_set_property(struct drm_plane *plane,
 	} else if (property == plane->alpha_property) {
 		state->alpha = val;
 	} else if (property == plane->rotation_property) {
+		/*
+		 * Older Qualcomm SDM (vendor libsdedrm) only encodes the
+		 * reflection bits and passes 0 for the identity rotation.
+		 * Normalize such values to ROTATE_0 so the bitmask check
+		 * below accepts them.
+		 */
+		if (!(val & DRM_MODE_ROTATE_MASK))
+			val |= DRM_MODE_ROTATE_0;
 		if (!is_power_of_2(val & DRM_MODE_ROTATE_MASK)) {
 			DRM_DEBUG_ATOMIC("[PLANE:%d:%s] bad rotation bitmask: 0x%llx\n",
 					 plane->base.id, plane->name, val);
