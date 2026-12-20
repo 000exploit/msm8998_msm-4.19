@@ -943,13 +943,16 @@ static irqreturn_t msm_cpp_irq(int irq_num, void *data)
 	if (irq_status & 0x8) {
 		tx_level = msm_camera_io_r(cpp_dev->base +
 			MSM_CPP_MICRO_FIFO_TX_STAT) >> 2;
-		if (tx_level < MSM_CPP_TX_FIFO_LEVEL) {
+		if (tx_level <= MSM_CPP_TX_FIFO_LEVEL) {
 			for (i = 0; i < tx_level; i++) {
 				tx_fifo[i] = msm_camera_io_r(cpp_dev->base +
 					MSM_CPP_MICRO_FIFO_TX_DATA);
 			}
 		} else {
 			pr_err("Fatal invalid tx level %d\n", tx_level);
+			/* Mask micro IRQs so a stuck FIFO cannot storm. */
+			msm_camera_io_w_mb(0x0, cpp_dev->base +
+				MSM_CPP_MICRO_IRQGEN_MASK);
 			goto err;
 		}
 		spin_lock_irqsave(&cpp_dev->tasklet_lock, flags);
@@ -1043,6 +1046,8 @@ static void msm_cpp_do_tasklet(unsigned long data)
 
 		for (i = 0; i < tx_level; i++) {
 			if (tx_fifo[i] == MSM_CPP_MSG_ID_CMD) {
+				if (i + 2 >= tx_level)
+					break;
 				cmd_len = tx_fifo[i+1];
 				msg_id = tx_fifo[i+2];
 				if (msg_id == MSM_CPP_MSG_ID_FRAME_ACK) {
