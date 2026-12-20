@@ -1436,6 +1436,14 @@ struct msm_vidc_format_constraint enc_pix_format_constraints[] = {
 		.uv_buffer_alignment = 16,
 	},
 	{
+		.fourcc = V4L2_PIX_FMT_NV12_UBWC,
+		.num_planes = 2,
+		.y_max_stride = 128,
+		.y_buffer_alignment = 32,
+		.uv_max_stride = 128,
+		.uv_buffer_alignment = 16,
+	},
+	{
 		.fourcc = V4L2_PIX_FMT_NV21,
 		.num_planes = 2,
 		.y_max_stride = 128,
@@ -3336,6 +3344,8 @@ static int try_set_ctrl(struct msm_vidc_inst *inst, struct v4l2_ctrl *ctrl)
 				!!(inst->flags & VIDC_SECURE));
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA:
+		if (ctrl->val == V4L2_MPEG_VIDC_EXTRADATA_NONE)
+			break;
 		property_id = HAL_PARAM_INDEX_EXTRADATA;
 		extra.index = msm_comm_get_hal_extradata_index(ctrl->val);
 		extra.enable = 1;

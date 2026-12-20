@@ -117,28 +117,278 @@ int msm_v4l2_g_fmt(struct file *file, void *fh,
 	return msm_vidc_g_fmt((void *)vidc_inst, f);
 }
 
+/*
+ * The stock msm8998 vendor OMX libraries use the msm-4.4 private VIDC
+ * control IDs.  The msm-4.19 vidc_3x driver renumbered these controls,
+ * so translate the old IDs (and the few enum values whose ABI changed)
+ * at the V4L2 ioctl boundary.
+ */
+static const s16 msm_vidc_legacy_ctrl_map[105] = {
+	[0 ... 104] = -1,
+	[0] = 0,	/* PICTYPE_DEC_MODE */
+	[1] = 1,	/* KEEP_ASPECT_RATIO */
+	[2] = 160,	/* POST_LOOP_DEBLOCKER_MODE */
+	[3] = 161,	/* DIVX_FORMAT */
+	[4] = 70,	/* MB_ERROR_MAP_REPORTING */
+	[5] = 71,	/* CONTINUE_DATA_TRANSFER */
+	[6] = 2,	/* STREAM_FORMAT */
+	[7] = 75,	/* OUTPUT_ORDER */
+	[8] = 119,	/* FRAME_RATE */
+	[9] = 5,	/* IDR_PERIOD */
+	[10] = 6,	/* NUM_P_FRAMES */
+	[11] = 7,	/* NUM_B_FRAMES */
+	[12] = 8,	/* REQUEST_IFRAME */
+	[13] = 9,	/* RATE_CONTROL */
+	[14] = 10,	/* ROTATION */
+	[15] = 11,	/* H264_CABAC_MODEL */
+	[16] = 165,	/* INTRA_REFRESH_MODE */
+	[17] = 134,	/* AIR_MBS */
+	[18] = 135,	/* AIR_REF */
+	[19] = 136,	/* CIR_MBS */
+	[20] = 74,	/* H263_PROFILE */
+	[21] = 159,	/* H263_LEVEL */
+	[22] = 14,	/* H264_AU_DELIMITER */
+	[23] = 15,	/* SYNC_FRAME_DECODE */
+	[24] = 16,	/* SECURE */
+	[25] = 17,	/* EXTRADATA */
+	[26] = 128,	/* SET_PERF_LEVEL */
+	[27] = 138,	/* MULTI_SLICE_GOB */
+	[28] = 18,	/* MULTI_SLICE_DELIVERY_MODE */
+	[29] = 137,	/* H264_VUI_TIMING_INFO */
+	[30] = 72,	/* ALLOC_MODE_INPUT */
+	[31] = 31,	/* ALLOC_MODE_OUTPUT */
+	[32] = 73,	/* FRAME_ASSEMBLY */
+	[33] = 20,	/* VP8_PROFILE_LEVEL */
+	[34] = 139,	/* H264_VUI_BITSTREAM_RESTRICT */
+	[35] = 21,	/* PRESERVE_TEXT_QUALITY */
+	[36] = 140,	/* DEINTERLACE */
+	[37] = 141,	/* MPEG4_TIME_RESOLUTION */
+	[38] = 22,	/* STREAM_OUTPUT_MODE */
+	[39] = 153,	/* SCS_THRESHOLD */
+	[40] = 23,	/* MPEG2_LEVEL */
+	[41] = 24,	/* MPEG2_PROFILE */
+	[42] = 142,	/* REQUEST_SEQ_HEADER */
+	[43] = 154,	/* MVC_BUFFER_LAYOUT */
+	[44] = 157,	/* VP8_MIN_QP */
+	[45] = 158,	/* VP8_MAX_QP */
+	[46] = 25,	/* CONCEAL_COLOR */
+	[47] = 26,	/* LTRMODE */
+	[48] = 27,	/* LTRCOUNT */
+	[49] = 28,	/* USELTRFRAME */
+	[50] = 29,	/* MARKLTRFRAME */
+	[51] = 30,	/* HIER_P_NUM_LAYERS */
+	[52] = 143,	/* RATE_CONTROL_TIMESTAMP_MODE */
+	[53] = 144,	/* ENABLE_INITIAL_QP */
+	[54] = 145,	/* INITIAL_I_FRAME_QP */
+	[55] = 146,	/* INITIAL_P_FRAME_QP */
+	[56] = 147,	/* INITIAL_B_FRAME_QP */
+	[57] = 32,	/* IFRAME_X_RANGE */
+	[58] = 33,	/* PFRAME_X_RANGE */
+	[59] = 34,	/* BFRAME_X_RANGE */
+	[60] = 35,	/* IFRAME_Y_RANGE */
+	[61] = 36,	/* PFRAME_Y_RANGE */
+	[62] = 37,	/* BFRAME_Y_RANGE */
+	[63] = 38,	/* VPX_ERROR_RESILIENCE */
+	[64] = 39,	/* BUFFER_SIZE_LIMIT */
+	[65] = 40,	/* HEVC_PROFILE */
+	[66] = 41,	/* HEVC_TIER_LEVEL */
+	[67] = 148,	/* H264_NAL_SVC */
+	[68] = 149,	/* PERF_MODE */
+	[69] = 42,	/* HIER_B_NUM_LAYERS */
+	[70] = 155,	/* SECURE_SCALING_THRESHOLD */
+	[71] = 156,	/* NON_SECURE_OUTPUT2 */
+	[72] = 43,	/* HYBRID_HIERP_MODE */
+	[73] = 44,	/* DPB_COLOR_FORMAT */
+	[74] = 150,	/* MBI_STATISTICS_MODE */
+	[75] = 45,	/* QBUF_MODE */
+	[76] = 46,	/* MAX_HIERP_LAYERS */
+	[77] = 47,	/* BASELAYER_ID */
+	[78] = 151,	/* CONFIG_QP */
+	[79] = 48,	/* VENC_PARAM_SAR_WIDTH */
+	[80] = 49,	/* VENC_PARAM_SAR_HEIGHT */
+	[81] = 50,	/* VQZIP_SEI */
+	[82] = 51,	/* VENC_PARAM_LAYER_BITRATE */
+	[83] = 52,	/* PRIORITY */
+	[84] = 53,	/* OPERATING_RATE */
+	[85] = 54,	/* VENC_BITRATE_TYPE */
+	[86] = 152,	/* H264_PIC_ORDER_CNT */
+	[87] = 55,	/* VPE_CSC */
+	[88] = 56,	/* LOWLATENCY_MODE */
+	[89] = 58,	/* BLUR_WIDTH */
+	[90] = 59,	/* BLUR_HEIGHT */
+	[91] = 96,	/* MIN_QP_PACKED */
+	[92] = 97,	/* MAX_QP_PACKED */
+	[93] = 76,	/* H264_TRANSFORM_8x8 */
+	[94] = 60,	/* COLOR_SPACE */
+	[95] = 61,	/* FULL_RANGE */
+	[96] = 62,	/* TRANSFER_CHARS */
+	[97] = 63,	/* MATRIX_COEFFS */
+	[98] = 64,	/* IFRAME_SIZE_TYPE */
+	[99] = 99,	/* I_FRAME_QP */
+	[100] = 100,	/* P_FRAME_QP */
+	[101] = 101,	/* B_FRAME_QP */
+	[102] = 14,	/* AU_DELIMITER */
+};
+
+static void msm_v4l2_convert_legacy_val(u32 off, s32 *val, bool from_driver)
+{
+	switch (off) {
+	case 16:	/* INTRA_REFRESH_MODE */
+		/* old: NONE=0, CYCLIC=1, ADAPTIVE=2, CYCLIC_ADAPTIVE=3,
+		 *      RANDOM=4; new: NONE=0, CYCLIC=1, RANDOMMODE=2,
+		 *      ADAPTIVE=3, CYCLIC_ADAPTIVE=4
+		 */
+		if (!from_driver) {
+			if (*val == 2)
+				*val = 3;
+			else if (*val == 3)
+				*val = 4;
+			else if (*val == 4)
+				*val = 2;
+		} else {
+			if (*val == 3)
+				*val = 2;
+			else if (*val == 4)
+				*val = 3;
+			else if (*val == 2)
+				*val = 4;
+		}
+		break;
+	case 25:	/* EXTRADATA */
+		if (!from_driver) {
+			if (*val == 3)		/* VC1_FRAMEDISP */
+				*val = 4;
+			else if (*val == 4)	/* VC1_SEQDISP */
+				*val = 33;
+			else if (*val == 23)	/* YUV_STATS */
+				*val = 34;
+		} else {
+			if (*val == 4)
+				*val = 3;
+			else if (*val == 33)
+				*val = 4;
+			else if (*val == 34)
+				*val = 23;
+		}
+		break;
+	case 41:	/* MPEG2_PROFILE: old HIGH=5, new HIGH=2 */
+		if (!from_driver) {
+			if (*val == 5)
+				*val = 2;
+		} else if (*val == 2) {
+			*val = 5;
+		}
+		break;
+	}
+}
+
+static bool msm_v4l2_is_legacy_ctrl(u32 id)
+{
+	return id >= V4L2_CID_MPEG_MSM_VIDC_BASE &&
+		id < V4L2_CID_MPEG_MSM_VIDC_BASE +
+			ARRAY_SIZE(msm_vidc_legacy_ctrl_map);
+}
+
+/*
+ * Returns 0 on success, -ENOTSUPP for legacy controls the msm-4.19
+ * driver does not implement (caller can ignore them), or -EINVAL.
+ */
+static int msm_v4l2_translate_legacy_ctrl(u32 *id, s32 *val, bool from_driver)
+{
+	u32 off;
+	s16 map;
+
+	if (!msm_v4l2_is_legacy_ctrl(*id))
+		return 0;
+
+	off = *id - V4L2_CID_MPEG_MSM_VIDC_BASE;
+	map = msm_vidc_legacy_ctrl_map[off];
+	if (map < 0)
+		return -ENOTSUPP;
+
+	*id = V4L2_CID_MPEG_MSM_VIDC_BASE + map;
+	if (val)
+		msm_v4l2_convert_legacy_val(off, val, from_driver);
+	return 0;
+}
+
 int msm_v4l2_s_ctrl(struct file *file, void *fh,
 					struct v4l2_control *a)
 {
 	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
+	struct v4l2_control ctrl = *a;
+	int rc;
 
-	return msm_vidc_s_ctrl((void *)vidc_inst, a);
+	rc = msm_v4l2_translate_legacy_ctrl(&ctrl.id, &ctrl.value, false);
+	if (rc == -ENOTSUPP)
+		return 0;
+	if (rc)
+		return rc;
+	return msm_vidc_s_ctrl((void *)vidc_inst, &ctrl);
 }
 
 int msm_v4l2_g_ctrl(struct file *file, void *fh,
 					struct v4l2_control *a)
 {
 	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
+	struct v4l2_control ctrl = *a;
+	int rc;
 
-	return msm_vidc_g_ctrl((void *)vidc_inst, a);
+	rc = msm_v4l2_translate_legacy_ctrl(&ctrl.id, NULL, true);
+	if (rc == -ENOTSUPP)
+		return -EINVAL;
+	if (rc)
+		return rc;
+	rc = msm_vidc_g_ctrl((void *)vidc_inst, &ctrl);
+	if (!rc) {
+		u32 off = a->id - V4L2_CID_MPEG_MSM_VIDC_BASE;
+
+		if (msm_v4l2_is_legacy_ctrl(a->id)) {
+			msm_v4l2_convert_legacy_val(off, &ctrl.value, true);
+			a->value = ctrl.value;
+		} else {
+			a->value = ctrl.value;
+		}
+	}
+	return rc;
 }
 
 int msm_v4l2_s_ext_ctrl(struct file *file, void *fh,
 					struct v4l2_ext_controls *a)
 {
 	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
+	struct v4l2_ext_controls ctrl = *a;
+	struct v4l2_ext_control *ctrls = a->controls;
+	u32 i, n = 0;
 
-	return msm_vidc_s_ext_ctrl((void *)vidc_inst, a);
+	if (a->count > 0) {
+		ctrls = kmemdup(a->controls,
+			sizeof(*a->controls) * a->count, GFP_KERNEL);
+		if (!ctrls)
+			return -ENOMEM;
+	}
+	ctrl.controls = ctrls;
+	for (i = 0; i < a->count; i++) {
+		int rc = msm_v4l2_translate_legacy_ctrl(&ctrls[i].id,
+							&ctrls[i].value, false);
+
+		if (rc == -ENOTSUPP)
+			continue;
+		if (rc) {
+			kfree(ctrls);
+			return rc;
+		}
+		if (n != i)
+			ctrls[n] = ctrls[i];
+		n++;
+	}
+	ctrl.count = n;
+	if (n)
+		i = msm_vidc_s_ext_ctrl((void *)vidc_inst, &ctrl);
+	else
+		i = 0;
+	kfree(ctrls);
+	return i;
 }
 
 int msm_v4l2_reqbufs(struct file *file, void *fh,

@@ -372,6 +372,7 @@
 		};
 
 		venus_mem: memory@93c00000 {
+			compatible = "removed-dma-pool";
 			reg = <0x0 0x93c00000 0x0 0x500000>;
 			no-map;
 		};
@@ -2278,3 +2279,4 @@
 #include "msm8998-sde-pll.dtsi"
 #include "msm8998-gpu.dtsi"
 #include "msm8998-ipa.dtsi"
+#include "msm8998-vidc.dtsi"
