@@ -5094,6 +5094,10 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		break;
 	}
+	case BINDER_ENABLE_ONEWAY_SPAM_DETECTION:
+		/* Oneway spam detection is not implemented in this binder. */
+		ret = 0;
+		break;
 	default:
 		ret = -EINVAL;
 		goto err;
