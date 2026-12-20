@@ -488,6 +488,9 @@
 };
 
 &tlmm {
+	/* GPIOs 81-84 are reserved by TrustZone; touching them causes SError. */
+	gpio-reserved-ranges = <81 4>;
+
 	sde_dsi_active: sde-dsi-active {
 		mux {
 			pins = "gpio94", "gpio21", "gpio62", "gpio66";
