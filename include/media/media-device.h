@@ -71,6 +71,8 @@ struct media_device_ops {
  * @topology_version: Monotonic counter for storing the version of the graph
  *		topology. Should be incremented each time the topology changes.
  * @id:		Unique ID used on the last registered graph object
+ * @entity_id:	Next per-type entity ID, assigned contiguously starting at 1
+ *		for legacy MEDIA_IOC_ENUM_ENTITIES compatibility
  * @entity_internal_idx: Unique internal entity ID used by the graph traversal
  *		algorithms
  * @entity_internal_idx_max: Allocated internal entity indices
@@ -137,6 +139,7 @@ struct media_device {
 	u64 topology_version;
 
 	u32 id;
+	u32 entity_id;
 	struct ida entity_internal_idx;
 	int entity_internal_idx_max;
 

@@ -1084,9 +1084,14 @@ static int32_t msm_csid_cmd32(struct csid_device *csid_dev, void *arg)
 		struct msm_camera_csid_params32 csid_params32;
 		struct msm_camera_csid_vc_cfg vc_cfg32;
 
+		/* Legacy 4.4 ABI ends at csi_3p_sel; zero the newer
+		 * secure-camera fields instead of over-reading userspace.
+		 */
+		memset(&csid_params32, 0, sizeof(csid_params32));
 		if (copy_from_user(&csid_params32,
 			(void __user *)compat_ptr(arg32->cfg.csid_params),
-			sizeof(struct msm_camera_csid_params32))) {
+			offsetof(struct msm_camera_csid_params32,
+				is_secure))) {
 			pr_err("%s: %d failed\n", __func__, __LINE__);
 			rc = -EFAULT;
 			break;
@@ -1349,7 +1354,7 @@ static int csid_probe(struct platform_device *pdev)
 	snprintf(new_csid_dev->msm_sd.sd.name,
 			ARRAY_SIZE(new_csid_dev->msm_sd.sd.name), "msm_csid");
 	media_entity_pads_init(&new_csid_dev->msm_sd.sd.entity, 0, NULL);
-	new_csid_dev->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_CSID;
+	new_csid_dev->msm_sd.sd.entity.group_id = MSM_CAMERA_SUBDEV_CSID;
 	new_csid_dev->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x5;
 	msm_sd_register(&new_csid_dev->msm_sd);
 

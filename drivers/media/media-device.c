@@ -117,9 +117,9 @@ static long media_device_enum_entities(struct media_device *mdev, void *arg)
 	if (ent->name)
 		strlcpy(entd->name, ent->name, sizeof(entd->name));
 	entd->type = ent->function;
-	entd->revision = 0;		/* Unused */
+	entd->revision = ent->revision;
 	entd->flags = ent->flags;
-	entd->group_id = 0;		/* Unused */
+	entd->group_id = ent->group_id;
 	entd->pads = ent->num_pads;
 	entd->links = ent->num_links - ent->num_backlinks;
 
@@ -702,6 +702,7 @@ void media_device_init(struct media_device *mdev)
 	INIT_LIST_HEAD(&mdev->entity_notify);
 	mutex_init(&mdev->graph_mutex);
 	ida_init(&mdev->entity_internal_idx);
+	mdev->entity_id = 1;
 
 	dev_dbg(mdev->dev, "Media device initialized\n");
 }

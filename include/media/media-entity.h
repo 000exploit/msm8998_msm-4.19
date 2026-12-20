@@ -236,6 +236,10 @@ enum media_entity_type {
  * @flags:	Entity flags, as defined in
  *		:ref:`include/uapi/linux/media.h <media_header>`
  *		(seek for ``MEDIA_ENT_FL_*``)
+ * @group_id:	Legacy Qualcomm camera subdevice group ID, exposed through
+ *		MEDIA_IOC_ENUM_ENTITIES group_id field
+ * @revision:	Legacy Qualcomm camera entity revision/devnode number,
+ *		exposed through MEDIA_IOC_ENUM_ENTITIES revision field
  * @num_pads:	Number of sink and source pads.
  * @num_links:	Total number of links, forward and back, enabled and disabled.
  * @num_backlinks: Number of backlinks
@@ -270,6 +274,8 @@ struct media_entity {
 	enum media_entity_type obj_type;
 	u32 function;
 	unsigned long flags;
+	u32 group_id;
+	u32 revision;
 
 	u16 num_pads;
 	u16 num_links;
