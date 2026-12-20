@@ -29,6 +29,7 @@ enum rpm_reg_param {
 	RPM_PARAM_PIN_CTRL_MODE,
 	RPM_PARAM_MODE_BOB,
 	RPM_PARAM_PIN_CTRL_VOLTAGE1,
+	RPM_PARAM_LEVEL,
 	RPM_PARAM_MAX,
 };
 
@@ -40,6 +41,7 @@ static const u32 rpm_param_keys[RPM_PARAM_MAX] = {
 	[RPM_PARAM_PIN_CTRL_MODE]	= 0x646d6370, /* "pcmd" */
 	[RPM_PARAM_MODE_BOB]		= 0x6d626f62, /* "bobm" */
 	[RPM_PARAM_PIN_CTRL_VOLTAGE1]	= 0x31766370, /* "pcv1" */
+	[RPM_PARAM_LEVEL]		= 0x6c766c76, /* "vlvl" */
 };
 
 struct rpm_regulator_req {
@@ -264,6 +266,15 @@ static const struct regulator_ops rpm_smps_ldo_ops = {
 	.get_voltage = rpm_reg_get_voltage,
 	.set_voltage = rpm_reg_set_voltage,
 
+	.set_load = rpm_reg_set_load,
+};
+
+static const struct regulator_ops rpm_smps_ldo_ops_level = {
+	.enable = rpm_reg_enable,
+	.disable = rpm_reg_disable,
+	.is_enabled = rpm_reg_is_enabled,
+	.get_voltage = rpm_reg_get_voltage,
+	.set_voltage = rpm_reg_set_voltage,
 	.set_load = rpm_reg_set_load,
 };
 
@@ -747,7 +758,7 @@ static const struct rpm_regulator_data rpm_pm8998_regulators[] = {
 	{ "l1", QCOM_SMD_RPM_LDOA, 1, &pm8998_nldo, "vdd_l1_l27" },
 	{ "l2", QCOM_SMD_RPM_LDOA, 2, &pm8998_nldo, "vdd_l2_l8_l17" },
 	{ "l3", QCOM_SMD_RPM_LDOA, 3, &pm8998_nldo, "vdd_l3_l11" },
-	{ "l4", QCOM_SMD_RPM_LDOA, 4, &pm8998_nldo, "vdd_l4_l5" },
+	{ "l4", QCOM_SMD_RPM_RWSM, 0, &pm8998_nldo, "vdd_l4_l5" },
 	{ "l5", QCOM_SMD_RPM_LDOA, 5, &pm8998_nldo, "vdd_l4_l5" },
 	{ "l6", QCOM_SMD_RPM_LDOA, 6, &pm8998_pldo, "vdd_l6" },
 	{ "l7", QCOM_SMD_RPM_LDOA, 7, &pm8998_pldo_lv, "vdd_l7_l12_l14_l15" },
@@ -776,7 +787,7 @@ static const struct rpm_regulator_data rpm_pm8998_regulators[] = {
 	{ "l25-pin-ctrl", QCOM_SMD_RPM_LDOA, 25, &pm8998_pldo,
 	  "vdd_l10_l23_l25" },
 	{ "l26", QCOM_SMD_RPM_LDOA, 26, &pm8998_nldo, "vdd_l26" },
-	{ "l27", QCOM_SMD_RPM_LDOA, 27, &pm8998_nldo, "vdd_l1_l27" },
+	{ "l27", QCOM_SMD_RPM_RWSC, 0, &pm8998_nldo, "vdd_l1_l27" },
 	{ "l28", QCOM_SMD_RPM_LDOA, 28, &pm8998_pldo, "vdd_l16_l28" },
 	{ "lvs1", QCOM_SMD_RPM_VSA, 1, &pm8998_switch, "vdd_lvs1_lvs2" },
 	{ "lvs2", QCOM_SMD_RPM_VSA, 2, &pm8998_switch, "vdd_lvs1_lvs2" },
@@ -818,6 +829,9 @@ static int rpm_reg_parse_dt(struct qcom_rpm_reg *vreg,
 
 	if (of_property_read_bool(node, "qcom,use-pin-ctrl-voltage1"))
 		vreg->voltage_index = RPM_PARAM_PIN_CTRL_VOLTAGE1;
+
+	if (of_property_read_bool(node, "qcom,use-voltage-level"))
+		vreg->voltage_index = RPM_PARAM_LEVEL;
 
 	if (!of_property_read_u32(node, "qcom,init-pin-ctrl-mode", &val)) {
 		vreg->params[RPM_PARAM_PIN_CTRL_MODE] = val;
@@ -897,6 +911,10 @@ static int rpm_reg_probe(struct platform_device *pdev)
 		}
 
 		memcpy(&vreg->desc, reg->desc, sizeof(vreg->desc));
+		if (vreg->voltage_index == RPM_PARAM_LEVEL) {
+			vreg->desc.ops = &rpm_smps_ldo_ops_level;
+			vreg->desc.n_voltages = 2;
+		}
 
 		vreg->desc.id = -1;
 		vreg->desc.owner = THIS_MODULE;
