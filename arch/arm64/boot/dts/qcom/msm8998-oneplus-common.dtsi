@@ -1641,19 +1641,6 @@
 
 &blsp1_uart3_hs {
 	status = "okay";
-
-	bluetooth {
-		compatible = "qcom,wcn3990-bt-pmi8998", "qcom,wcn3990-bt";
-		vddio-supply = <&vreg_s3a_1p35>;
-		vddxtal-supply = <&vreg_s5a_2p04>;
-		vddcore-supply = <&vreg_l7a_1p8>;
-		vddpa-supply = <&vreg_l17a_1p3>;
-		vddldo-supply = <&vreg_l25a_3p3>;
-		vddpwd-supply = <&pmi8998_bob_pin1>;
-		clocks = <&clock_rpmcc RPM_SMD_RF_CLK2_PIN>;
-		clock-names = "rf_clk2";
-		max-speed = <3200000>;
-	};
 };
 
 &soc {

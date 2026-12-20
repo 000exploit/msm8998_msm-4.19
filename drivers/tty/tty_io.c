@@ -2661,9 +2661,17 @@ long tty_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case TIOCSSERIAL:
 		tty_warn_deprecated_flags(p);
 		break;
-	case TIOCGPTPEER:
+	case TIOCGPTPEER: {
 		/* Special because the struct file is needed */
-		return ptm_open_peer(file, tty, (int)arg);
+		int ret = ptm_open_peer(file, tty, (int)arg);
+		if (ret != -EIO)
+			return ret;
+		/*
+		 * Legacy userspace (e.g. vendor BT HAL) uses the old
+		 * 0x5441 value of TIOCPMGET on non-PTY ttys.
+		 */
+		break;
+	}
 	default:
 		retval = tty_jobctrl_ioctl(tty, real_tty, file, cmd, arg);
 		if (retval != -ENOIOCTLCMD)

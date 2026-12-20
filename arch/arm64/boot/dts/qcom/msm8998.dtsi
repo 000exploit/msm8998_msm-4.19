@@ -25,7 +25,6 @@
 		i2c6 = &blsp1_i2c6;
 		i2c9 = &blsp2_i2c9;
 		spi1 = &spi_1;
-		uart3 = &blsp1_uart3_hs;
 		ufshc1 = &ufs1;
 	};
 
