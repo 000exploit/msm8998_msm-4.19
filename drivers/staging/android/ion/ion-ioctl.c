@@ -3,6 +3,7 @@
  * Copyright (C) 2011 Google, Inc.
  */
 
+#include <linux/compat.h>
 #include <linux/kernel.h>
 #include <linux/file.h>
 #include <linux/fs.h>
@@ -29,6 +30,14 @@ struct ion_legacy_allocation_data {
 	__u32 handle;
 };
 
+struct ion_compat_legacy_allocation_data {
+	__u32 len;
+	__u32 align;
+	__u32 heap_id_mask;
+	__u32 flags;
+	__s32 handle;
+};
+
 struct ion_legacy_fd_data {
 	__u32 handle;
 	__s32 fd;
@@ -38,8 +47,41 @@ struct ion_legacy_handle_data {
 	__u32 handle;
 };
 
+struct ion_legacy_custom_data {
+	__u32 cmd;
+	__u32 pad;
+	__u64 arg;
+};
+
+struct ion_compat_custom_data {
+	__u32 cmd;
+	__u32 arg;
+};
+
+#define ION_LEGACY_IOC_CUSTOM \
+	_IOWR(ION_IOC_MAGIC, 6, struct ion_legacy_custom_data)
+#define ION_COMPAT_LEGACY_IOC_CUSTOM \
+	_IOWR(ION_IOC_MAGIC, 6, struct ion_compat_custom_data)
+
+struct ion_compat_flush_data {
+	__s32 handle;
+	__s32 fd;
+	__u32 vaddr;
+	__u32 offset;
+	__u32 length;
+};
+
+#define ION_COMPAT_LEGACY_IOC_CLEAN_CACHES \
+	_IOWR(ION_IOC_MSM_MAGIC, 0, struct ion_compat_flush_data)
+#define ION_COMPAT_LEGACY_IOC_INV_CACHES \
+	_IOWR(ION_IOC_MSM_MAGIC, 1, struct ion_compat_flush_data)
+#define ION_COMPAT_LEGACY_IOC_CLEAN_INV_CACHES \
+	_IOWR(ION_IOC_MSM_MAGIC, 2, struct ion_compat_flush_data)
+
 #define ION_LEGACY_IOC_ALLOC \
 	_IOWR(ION_IOC_MAGIC, 0, struct ion_legacy_allocation_data)
+#define ION_COMPAT_LEGACY_IOC_ALLOC \
+	_IOWR(ION_IOC_MAGIC, 0, struct ion_compat_legacy_allocation_data)
 #define ION_LEGACY_IOC_FREE \
 	_IOWR(ION_IOC_MAGIC, 1, struct ion_legacy_handle_data)
 #define ION_LEGACY_IOC_MAP \
@@ -109,6 +151,53 @@ static void ion_legacy_remove_handle(struct ion_legacy_client *client,
 	mutex_unlock(&client->lock);
 }
 
+static long ion_legacy_cache_op(struct ion_legacy_client *client, int op,
+				s32 handle, s32 fd, u32 offset, u32 length)
+{
+	struct dma_buf *dmabuf = NULL;
+	int ret = 0;
+
+	if (handle > 0) {
+		mutex_lock(&client->lock);
+		dmabuf = idr_find(&client->handles, handle);
+		if (dmabuf)
+			get_dma_buf(dmabuf);
+		mutex_unlock(&client->lock);
+	} else if (fd >= 0) {
+		dmabuf = dma_buf_get(fd);
+		if (IS_ERR(dmabuf))
+			return PTR_ERR(dmabuf);
+	}
+
+	if (!dmabuf)
+		return -EINVAL;
+
+	/*
+	 * The legacy MSM flush ioctl is used by gralloc to synchronize the
+	 * whole buffer; target ION partial range sync only supports a single
+	 * sg segment, so use the full-buffer dma-buf cache operations.
+	 */
+	switch (op) {
+	case 0:	/* ION_IOC_CLEAN_CACHES */
+		ret = dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
+		break;
+	case 1:	/* ION_IOC_INV_CACHES */
+		ret = dma_buf_begin_cpu_access(dmabuf, DMA_FROM_DEVICE);
+		break;
+	case 2:	/* ION_IOC_CLEAN_INV_CACHES */
+		ret = dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
+		if (!ret)
+			ret = dma_buf_end_cpu_access(dmabuf,
+						     DMA_BIDIRECTIONAL);
+		break;
+	default:
+		ret = -EINVAL;
+		break;
+	}
+	dma_buf_put(dmabuf);
+	return ret;
+}
+
 static long ion_legacy_ioctl(struct file *filp, unsigned int cmd,
 			     unsigned long arg)
 {
@@ -144,6 +233,36 @@ static long ion_legacy_ioctl(struct file *filp, unsigned int cmd,
 			return -EFAULT;
 		}
 		return 0;
+
+	case ION_COMPAT_LEGACY_IOC_ALLOC:
+	{
+		struct ion_compat_legacy_allocation_data alloc32;
+		__u32 handle;
+
+		if (copy_from_user(&alloc32, (void __user *)arg,
+				   sizeof(alloc32)))
+			return -EFAULT;
+
+		dmabuf = ion_alloc_dmabuf(alloc32.len, alloc32.heap_id_mask,
+					  alloc32.flags);
+		if (IS_ERR(dmabuf))
+			return PTR_ERR(dmabuf);
+
+		ret = ion_legacy_add_handle(client, dmabuf, &handle);
+		if (ret) {
+			dma_buf_put(dmabuf);
+			return ret;
+		}
+		alloc32.handle = handle;
+
+		if (copy_to_user((void __user *)arg, &alloc32,
+				 sizeof(alloc32))) {
+			ion_legacy_remove_handle(client, handle);
+			dma_buf_put(dmabuf);
+			return -EFAULT;
+		}
+		return 0;
+	}
 
 	case ION_LEGACY_IOC_FREE:
 		if (copy_from_user(&handle_data, (void __user *)arg,
@@ -209,6 +328,59 @@ static long ion_legacy_ioctl(struct file *filp, unsigned int cmd,
 	case ION_LEGACY_IOC_SYNC:
 		return 0;
 
+	case ION_LEGACY_IOC_CUSTOM:
+	{
+		struct ion_legacy_custom_data custom;
+
+		if (copy_from_user(&custom, (void __user *)arg,
+				   sizeof(custom)))
+			return -EFAULT;
+		return ion_legacy_ioctl(filp, custom.cmd, custom.arg);
+	}
+
+	case ION_COMPAT_LEGACY_IOC_CUSTOM:
+	{
+		struct ion_compat_custom_data custom32;
+
+		if (copy_from_user(&custom32, (void __user *)arg,
+				   sizeof(custom32)))
+			return -EFAULT;
+		return ion_legacy_ioctl(filp, custom32.cmd,
+					(unsigned long)compat_ptr(custom32.arg));
+	}
+
+	case ION_IOC_CLEAN_CACHES:
+	case ION_IOC_INV_CACHES:
+	case ION_IOC_CLEAN_INV_CACHES:
+	{
+		struct ion_flush_data flush;
+
+		if (copy_from_user(&flush, (void __user *)arg,
+				   sizeof(flush)))
+			return -EFAULT;
+		return ion_legacy_cache_op(client,
+					   _IOC_NR(cmd) -
+					   _IOC_NR(ION_IOC_CLEAN_CACHES),
+					   flush.handle, flush.fd,
+					   flush.offset, flush.length);
+	}
+
+	case ION_COMPAT_LEGACY_IOC_CLEAN_CACHES:
+	case ION_COMPAT_LEGACY_IOC_INV_CACHES:
+	case ION_COMPAT_LEGACY_IOC_CLEAN_INV_CACHES:
+	{
+		struct ion_compat_flush_data flush32;
+
+		if (copy_from_user(&flush32, (void __user *)arg,
+				   sizeof(flush32)))
+			return -EFAULT;
+		return ion_legacy_cache_op(client,
+					   _IOC_NR(cmd) -
+					   _IOC_NR(ION_COMPAT_LEGACY_IOC_CLEAN_CACHES),
+					   flush32.handle, flush32.fd,
+					   flush32.offset, flush32.length);
+	}
+
 	default:
 		return -ENOTTY;
 	}
@@ -218,11 +390,20 @@ static bool ion_legacy_cmd(unsigned int cmd)
 {
 	switch (cmd) {
 	case ION_LEGACY_IOC_ALLOC:
+	case ION_COMPAT_LEGACY_IOC_ALLOC:
 	case ION_LEGACY_IOC_FREE:
 	case ION_LEGACY_IOC_MAP:
 	case ION_LEGACY_IOC_SHARE:
 	case ION_LEGACY_IOC_IMPORT:
 	case ION_LEGACY_IOC_SYNC:
+	case ION_LEGACY_IOC_CUSTOM:
+	case ION_COMPAT_LEGACY_IOC_CUSTOM:
+	case ION_IOC_CLEAN_CACHES:
+	case ION_IOC_INV_CACHES:
+	case ION_IOC_CLEAN_INV_CACHES:
+	case ION_COMPAT_LEGACY_IOC_CLEAN_CACHES:
+	case ION_COMPAT_LEGACY_IOC_INV_CACHES:
+	case ION_COMPAT_LEGACY_IOC_CLEAN_INV_CACHES:
 		return true;
 	default:
 		return false;
