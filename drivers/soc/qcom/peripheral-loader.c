@@ -24,6 +24,7 @@
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 #include <linux/io.h>
+#include <linux/cred.h>
 #include <linux/dma-mapping.h>
 #include <soc/qcom/ramdump.h>
 #include <soc/qcom/subsystem_restart.h>
@@ -1000,6 +1001,36 @@ static void unmap_fw_mem(void *vaddr, size_t size, void *data)
 	dma_unremap(info->dev, vaddr, size);
 }
 
+static int pil_request_firmware(const struct firmware **fw, const char *name,
+				struct device *dev, void *buf, size_t size)
+{
+	struct cred *kernel_cred;
+	const struct cred *old_cred = NULL;
+	int ret;
+
+	/*
+	 * PIL firmware is loaded on behalf of userspace subsystems (for example
+	 * Venus on the first video instance open).  Firmware partitions are
+	 * intentionally not world-readable, so load with kernel credentials
+	 * instead of the caller's credentials.
+	 */
+	kernel_cred = prepare_kernel_cred(NULL);
+	if (kernel_cred)
+		old_cred = override_creds(kernel_cred);
+
+	if (buf)
+		ret = request_firmware_into_buf(fw, name, dev, buf, size);
+	else
+		ret = request_firmware(fw, name, dev);
+
+	if (kernel_cred) {
+		revert_creds(old_cred);
+		put_cred(kernel_cred);
+	}
+
+	return ret;
+}
+
 static int pil_load_seg(struct pil_desc *desc, struct pil_seg *seg)
 {
 	int ret = 0, count;
@@ -1026,8 +1057,8 @@ static int pil_load_seg(struct pil_desc *desc, struct pil_seg *seg)
 			return -ENOMEM;
 		}
 
-		ret = request_firmware_into_buf(&fw, fw_name, desc->dev,
-						firmware_buf, seg->filesz);
+		ret = pil_request_firmware(&fw, fw_name, desc->dev,
+					   firmware_buf, seg->filesz);
 		desc->unmap_fw_mem(firmware_buf, seg->filesz, map_data);
 
 		if (ret) {
@@ -1242,7 +1273,7 @@ int pil_boot(struct pil_desc *desc)
 
 	down_read(&pil_pm_rwsem);
 	snprintf(fw_name, sizeof(fw_name), "%s.mdt", desc->fw_name);
-	ret = request_firmware(&fw, fw_name, desc->dev);
+	ret = pil_request_firmware(&fw, fw_name, desc->dev, NULL, 0);
 	if (ret) {
 		pil_err(desc, "Failed to locate %s(rc:%d)\n", fw_name, ret);
 		goto out;
