@@ -47,6 +47,7 @@
 		reg = <0xc8c36d4 0x4>;
 		regulator-name = "gdsc_cpp";
 		parent-supply = <&gdsc_camss_top>;
+		qcom,support-hw-trigger;
 		status = "okay";
 	};
 };
