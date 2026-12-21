@@ -1,0 +1,116 @@
+OnePlus DASH MCU controller
+
+The DASH MCU is an I2C-attached microcontroller that negotiates the OnePlus
+DASH charging protocol with the charger over D+/D-.  Runtime protocol traffic
+uses the bit-banged AP_CLK/AP_DATA pins and a rising-edge interrupt on AP_DATA;
+the I2C interface is only used for optional external firmware handling.  The
+AP has no direct access to D+/D- on this board topology, so this driver drives
+the board MCU link.
+
+Required properties:
+- compatible: should be "oneplus,dashmcu".
+- reg: I2C address of the MCU.
+- mcu-en-gpios: GPIO controlling the MCU enable/reset line.
+- usb-sw-1-gpios: first USB data switch control GPIO.
+- usb-sw-2-gpios: second USB data switch control GPIO.
+- ap-clk-gpios: GPIO used as the bit-banged clock.
+- ap-data-gpios: bidirectional GPIO used for data and as the MCU IRQ.
+- pinctrl-names: must contain "default", "data-active" and "data-suspend".
+- pinctrl-0: pins for the MCU enable, USB switch and AP clock GPIOs.
+- pinctrl-1: AP data pin configured as input.
+- pinctrl-2: AP data pin configured as output.
+
+Optional properties:
+- dash,compat-dashd: boolean; register the legacy /dev/dash character
+  device for external firmware loading only.  Legacy control ioctls are
+  mocked as no-ops and read() never returns MCU bytes: the kernel always
+  owns the DASH protocol state machine and dashd cannot control it.
+  Disabled by default: without this property /dev/dash is not created.
+  The dashmcu.compat_dashd command line parameter overrides this property
+  (0 forces off even if present, 1 forces on even if absent, -1 uses the
+  device tree value).
+- dash,icl-ua: USB input current limit (uA) voted while DASH is
+  active; defaults to 1500000 (USB DCP).  Boards with a higher-rated DASH
+  path should override it in device tree.
+- dash,device-type: board-specific value of the third bit in the
+  3-bit AP->MCU reply frame, 0 or 1; defaults to 0.  The OnePlus 5/5T board
+  with the BQ27411 external gauge uses 1.
+
+Module parameters:
+
+- dashmcu.enabled: bool, default 1; controls whether DASH sessions are
+  allowed after probe.  Can be overridden on the kernel command line
+  (dashmcu.enabled=0|1) and changed at runtime through the sysfs enabled
+  attribute.
+- dashmcu.compat_dashd: register the legacy /dev/dash firmware upload node
+  (-1: use DT, 0: off, 1: on); its control ioctls are ignored.
+
+Sysfs interface:
+
+The driver creates additional attributes in /sys/class/power_supply/dashmcu/:
+
+- enabled: read/write DASH session enable (0 or 1, default 1).  Writing 0
+  tears down an active DASH transport, restores the USB mux/Type-C role and
+  prevents new sessions; writing 1 re-allows sessions and schedules a check.
+- soc_max: read/write battery capacity (percent) upper limit accepted by
+  the DASH handshake; defaults to 85.  Values are validated in 1..100.
+- temp_min: read/write minimum battery temperature (0.1 degC) accepted by
+  DASH; defaults to 165.  Values are validated in 0..600 and must be less
+  than temp_max.
+- temp_max: read/write maximum battery temperature (0.1 degC) accepted by
+  DASH; defaults to 430.  Values are validated in 0..600 and must be
+  greater than temp_min.
+- device_type: read/write override for the third bit of the 3-bit AP->MCU
+  reply frame (0 or 1); starts from dash,device-type (default 0).
+- icl_ua: read/write override for the DASH input current limit in uA
+  (matching dash,icl-ua and the power-supply framework's input_current_limit
+  units); starts from dash,icl-ua (default 1500000).  If a DASH session is
+  active the new limit is voted immediately.
+- firmware: write-only binary attribute for external MCU firmware.  Writing
+  a blob (up to 64 KiB; e.g. `cat blob > firmware` or `dd bs=4096`) stores it
+  in RAM only (never in the kernel image) and schedules the MCU I2C firmware
+  update; the blob is not logged.  Because kernfs limits individual writes to
+  PAGE_SIZE, the driver stages contiguous chunks by offset and validates the
+  accumulated blob before accepting it.  Two record layouts are auto-detected
+  and validated before the blob is accepted:
+  - record-32: 34-byte records of a 2-byte little-endian address followed
+    by 32 data bytes (the 5644-byte blob from dashd's
+    dashchg_firmware_data);
+  - record-16: 18-byte records of a 2-byte little-endian address followed
+    by 16 data bytes (the 9918-byte n76e_fw_data_4400 blob).
+  Record addresses must be naturally aligned for their data size and
+  strictly increasing.  Blobs that match neither or both layouts are
+  rejected with -EINVAL without replacing the previously stored blob.
+  For record-32 (the STM8S board-MCU layout), every record must also lie
+  within the application flash window 0x8800..0x9fff; this deliberately
+  protects the 2 KiB bootloader area at 0x8000..0x87ff from external
+  firmware updates.  A complete record-32 image must start at 0x8800, keep
+  records contiguous except for the stock sparse gap before the final
+  footer record at 0x9fe0..0x9fff, and end at 0xa000; truncated prefixes,
+  missing beginnings and missing middle records are rejected.  The
+  record-16 (N76E) layout uses a separate address space and is validated
+  independently.
+- firmware_status: read-only update state: none, stored, updating, ready or
+  failed.
+- firmware_format: read-only detected blob layout: none, record-32 or
+  record-16.
+
+Example:
+
+&blsp2_i2c7 {
+	dashmcu@26 {
+		compatible = "oneplus,dashmcu";
+		reg = <0x26>;
+		dash,icl-ua = <3000000>;
+		dash,device-type = <1>;
+		mcu-en-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
+		usb-sw-1-gpios = <&tlmm 90 GPIO_ACTIVE_HIGH>;
+		usb-sw-2-gpios = <&tlmm 91 GPIO_ACTIVE_HIGH>;
+		ap-clk-gpios = <&tlmm 79 GPIO_ACTIVE_HIGH>;
+		ap-data-gpios = <&tlmm 80 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default", "data-active", "data-suspend";
+		pinctrl-0 = <&fastchg_active &usb_sw_active &ap_clk_active>;
+		pinctrl-1 = <&ap_data_active>;
+		pinctrl-2 = <&ap_data_suspend>;
+	};
+};

@@ -98,6 +98,17 @@ config QPNP_QNOVO5
 	  the hardware module. It also allows userspace code to read diagnostics
 	  of voltage and current measured during certain phases of the pulses.
 
+config DASHMCU
+	tristate "OnePlus DASH MCU controller"
+	depends on I2C
+	help
+	  Kernel driver for the OnePlus DASH MCU link and protocol controller.
+	  It drives the board MCU over the bit-banged AP_CLK/AP_DATA link,
+	  runs the DASH handshake state machine in the kernel and exposes the
+	  state through the power supply framework.  An optional compatibility
+	  character device can be enabled from device tree or command line for
+	  legacy userspace firmware loading.
+
 config QPNP_FG_GEN3
         tristate "QPNP GEN3 fuel gauge driver"
         depends on MFD_SPMI_PMIC
