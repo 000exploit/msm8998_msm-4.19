@@ -4,3 +4,12 @@
 [submodule "techpack/audio"]
 	path = techpack/audio
 	url = git@github.com:000exploit/msm8998_techpack_audio.git
+[submodule "drivers/staging/qcacld-3.0"]
+	path = drivers/staging/qcacld-3.0
+	url = git@github.com:000exploit/msm8998_qcacld-3.0.git
+[submodule "drivers/staging/qca-wifi-host-cmn"]
+	path = drivers/staging/qca-wifi-host-cmn
+	url = git@github.com:000exploit/msm8998_qca-wifi-host-cmn.git
+[submodule "drivers/staging/fw-api"]
+	path = drivers/staging/fw-api
+	url = git@github.com:000exploit/msm8998_fw-api.git
