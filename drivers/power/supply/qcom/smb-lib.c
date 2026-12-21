@@ -598,6 +598,12 @@ static void smblib_rerun_apsd(struct smb_charger *chg)
 		smblib_err(chg, "Couldn't re-run APSD rc=%d\n", rc);
 }
 
+static bool smblib_dash_online(struct smb_charger *chg)
+{
+	return chg->usb_icl_votable &&
+	       is_client_vote_enabled(chg->usb_icl_votable, DASH_VOTER);
+}
+
 static const struct apsd_result *smblib_update_usb_type(struct smb_charger *chg)
 {
 	const struct apsd_result *apsd_result = smblib_get_apsd_result(chg);
@@ -613,6 +619,17 @@ static const struct apsd_result *smblib_update_usb_type(struct smb_charger *chg)
 		if (!(apsd_result->pst == POWER_SUPPLY_TYPE_USB_FLOAT &&
 			chg->real_charger_type == POWER_SUPPLY_TYPE_USB))
 			chg->real_charger_type = apsd_result->pst;
+	}
+
+	/*
+	 * While DASH is active, keep reporting a DCP charger.  The adapter
+	 * changes D+/D- while the MCU switches between DASH states and the
+	 * PMIC APSD result must not be allowed to flip the charger type to
+	 * FLOAT/SDP (which would drop the input current limit to 100 mA).
+	 */
+	if (smblib_dash_online(chg)) {
+		chg->real_charger_type = POWER_SUPPLY_TYPE_USB_DCP;
+		chg->usb_psy_desc.type = POWER_SUPPLY_TYPE_USB_DCP;
 	}
 
 	smblib_dbg(chg, PR_MISC, "APSD=%s PD=%d\n",
@@ -1851,6 +1868,11 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 	u8 stat, pt_en_cmd;
 	int rc;
 
+	if (smblib_dash_online(chg)) {
+		val->intval = POWER_SUPPLY_STATUS_CHARGING;
+		return 0;
+	}
+
 	rc = smblib_get_prop_usb_online(chg, &pval);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't get usb online property rc=%d\n",
@@ -2240,6 +2262,146 @@ int smblib_rerun_aicl(struct smb_charger *chg)
 	vote(chg->usb_icl_votable, AICL_RERUN_VOTER, false, 0);
 
 	return 0;
+}
+
+int smblib_restart_aicl(struct smb_charger *chg)
+{
+	int rc;
+
+	/*
+	 * The command bits in CMD_HVDCP_2_REG do not clear a latched
+	 * SOFT_ILIMIT/25mA AICL state on this PMIC.  Toggling the AICL
+	 * enable bit resets the AICL loop and makes it settle at the
+	 * programmed ICL again.
+	 */
+	rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
+			USBIN_AICL_EN_BIT, 0);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't disable AICL rc=%d\n", rc);
+		return rc;
+	}
+	usleep_range(1000, 2000);
+	rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
+			USBIN_AICL_EN_BIT, USBIN_AICL_EN_BIT);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't re-enable AICL rc=%d\n", rc);
+		return rc;
+	}
+
+	return 0;
+}
+
+/*
+ * Configure the USBIN AICL thresholds and collapse response for DASH:
+ * with the PMIC defaults the AICL ramp during a DASH session trips
+ * SUSPEND_ON_COLLAPSE and leaves USBIN suspended long after the adapter
+ * has recovered.
+ */
+int smblib_config_aicl_collapse(struct smb_charger *chg)
+{
+	int rc;
+
+	rc = smblib_masked_write(chg, USBIN_5V_AICL_THRESHOLD_CFG_REG,
+			BIT(0) | BIT(1), BIT(0) | BIT(1));
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't configure USBIN 5V AICL rc=%d\n",
+			rc);
+		return rc;
+	}
+
+	rc = smblib_masked_write(chg, USBIN_CONT_AICL_THRESHOLD_CFG_REG,
+			BIT(0) | BIT(1), BIT(0) | BIT(1));
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't configure USBIN Cont AICL rc=%d\n",
+			rc);
+		return rc;
+	}
+
+	rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
+			SUSPEND_ON_COLLAPSE_USBIN_BIT |
+			USBIN_HV_COLLAPSE_RESPONSE_BIT |
+			USBIN_LV_COLLAPSE_RESPONSE_BIT |
+			USBIN_AICL_RERUN_EN_BIT,
+			SUSPEND_ON_COLLAPSE_USBIN_BIT |
+			USBIN_HV_COLLAPSE_RESPONSE_BIT |
+			USBIN_LV_COLLAPSE_RESPONSE_BIT);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't configure USBIN AICL options rc=%d\n",
+			rc);
+		return rc;
+	}
+
+	return 0;
+}
+
+static void smblib_collapse_recovery_work(struct work_struct *work)
+{
+	struct smb_charger *chg = container_of(work, struct smb_charger,
+					       collapse_recovery_work.work);
+	int rc;
+	u8 stat;
+
+	mutex_lock(&chg->lock);
+
+	rc = smblib_read(chg, POWER_PATH_STATUS_REG, &stat);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't read POWER_PATH_STATUS rc=%d\n", rc);
+		goto unlock;
+	}
+
+	if (!(stat & USBIN_SUSPEND_STS_BIT))
+		goto unlock;
+
+	smblib_err(chg, "USBIN collapse recovery, POWER_PATH_STATUS=0x%02x\n",
+		stat);
+	rc = smblib_masked_write(chg, USBIN_AICL_OPTIONS_CFG_REG,
+			SUSPEND_ON_COLLAPSE_USBIN_BIT |
+			USBIN_AICL_START_AT_MAX_BIT |
+			USBIN_AICL_ADC_EN_BIT |
+			USBIN_AICL_RERUN_EN_BIT,
+			USBIN_AICL_RERUN_EN_BIT);
+	if (rc < 0)
+		smblib_err(chg,
+			"Couldn't clear SUSPEND_ON_COLLAPSE rc=%d\n", rc);
+	smblib_set_usb_suspend(chg, false);
+	rc = smblib_read(chg, POWER_PATH_STATUS_REG, &stat);
+	if (!rc && (stat & USBIN_SUSPEND_STS_BIT)) {
+		smblib_err(chg, "USBIN still suspended (0x%02x), toggling\n",
+			stat);
+		smblib_set_usb_suspend(chg, true);
+		usleep_range(1000, 2000);
+		smblib_set_usb_suspend(chg, false);
+	}
+	/*
+	 * Restart AICL in hardware after the collapse left the settled
+	 * limit at 25 mA.
+	 */
+	smblib_restart_aicl(chg);
+	if (!smblib_read(chg, POWER_PATH_STATUS_REG, &stat))
+		smblib_dbg(chg, PR_MISC,
+			"USBIN collapse recovery done, status=0x%02x\n",
+			stat);
+
+unlock:
+	mutex_unlock(&chg->lock);
+}
+
+irqreturn_t smblib_handle_usbin_collapse(int irq, void *data)
+{
+	struct smb_irq_data *irq_data = data;
+	struct smb_charger *chg = irq_data->parent_data;
+
+	smblib_dbg(chg, PR_INTERRUPT, "IRQ: %s\n", irq_data->name);
+	/*
+	 * USBIN_SUSPEND_STS in POWER_PATH_STATUS is latched tens to a
+	 * couple hundred milliseconds after the collapse interrupt, so
+	 * give it time to settle before deciding whether recovery is
+	 * needed.  The chg-state-change IRQ may reschedule this earlier
+	 * once the latch is visible.
+	 */
+	mod_delayed_work(system_wq, &chg->collapse_recovery_work,
+			 msecs_to_jiffies(250));
+	return IRQ_HANDLED;
 }
 
 static int smblib_dp_pulse(struct smb_charger *chg)
@@ -3498,7 +3660,7 @@ irqreturn_t smblib_handle_chg_state_change(int irq, void *data)
 {
 	struct smb_irq_data *irq_data = data;
 	struct smb_charger *chg = irq_data->parent_data;
-	u8 stat;
+	u8 stat, pp_stat;
 	int rc;
 
 	smblib_dbg(chg, PR_INTERRUPT, "IRQ: %s\n", irq_data->name);
@@ -3511,6 +3673,16 @@ irqreturn_t smblib_handle_chg_state_change(int irq, void *data)
 	}
 
 	stat = stat & BATTERY_CHARGER_STATUS_MASK;
+
+	/*
+	 * The collapse IRQ fires before USBIN_SUSPEND_STS is reflected in
+	 * POWER_PATH_STATUS; catch the latched state here as well.
+	 */
+	if (!smblib_read(chg, POWER_PATH_STATUS_REG, &pp_stat) &&
+	    (pp_stat & USBIN_SUSPEND_STS_BIT))
+		mod_delayed_work(system_wq, &chg->collapse_recovery_work,
+				 msecs_to_jiffies(20));
+
 	power_supply_changed(chg->batt_psy);
 	return IRQ_HANDLED;
 }
@@ -3563,6 +3735,8 @@ irqreturn_t smblib_handle_usbin_uv(int irq, void *data)
 	u8 stat = 0, max_pulses = 0;
 
 	smblib_dbg(chg, PR_INTERRUPT, "IRQ: %s\n", irq_data->name);
+	if (smblib_dash_online(chg))
+		return IRQ_HANDLED;
 	if (!chg->irq_info[SWITCH_POWER_OK_IRQ].irq_data)
 		return IRQ_HANDLED;
 
@@ -4122,6 +4296,9 @@ irqreturn_t smblib_handle_usb_source_change(int irq, void *data)
 	int rc = 0;
 	u8 stat;
 
+	if (smblib_dash_online(chg))
+		return IRQ_HANDLED;
+
 	if (chg->fake_usb_insertion)
 		return IRQ_HANDLED;
 
@@ -4677,6 +4854,9 @@ irqreturn_t smblib_handle_usb_typec_change(int irq, void *data)
 	struct smb_irq_data *irq_data = data;
 	struct smb_charger *chg = irq_data->parent_data;
 
+	if (smblib_dash_online(chg))
+		return IRQ_HANDLED;
+
 	if (chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB) {
 		cancel_delayed_work_sync(&chg->uusb_otg_work);
 		vote(chg->awake_votable, OTG_DELAY_VOTER, true, 0);
@@ -4753,6 +4933,9 @@ irqreturn_t smblib_handle_switcher_power_ok(int irq, void *data)
 	struct storm_watch *wdata = &irq_data->storm_data;
 	int rc, usb_icl;
 	u8 stat;
+
+	if (smblib_dash_online(chg))
+		return IRQ_HANDLED;
 
 	if (!(chg->wa_flags & BOOST_BACK_WA))
 		return IRQ_HANDLED;
@@ -5475,6 +5658,8 @@ int smblib_init(struct smb_charger *chg)
 	INIT_WORK(&chg->legacy_detection_work, smblib_legacy_detection_work);
 	INIT_DELAYED_WORK(&chg->uusb_otg_work, smblib_uusb_otg_work);
 	INIT_DELAYED_WORK(&chg->bb_removal_work, smblib_bb_removal_work);
+	INIT_DELAYED_WORK(&chg->collapse_recovery_work,
+			  smblib_collapse_recovery_work);
 	chg->fake_capacity = -EINVAL;
 	chg->fake_input_current_limited = -EINVAL;
 	chg->fake_batt_status = -EINVAL;

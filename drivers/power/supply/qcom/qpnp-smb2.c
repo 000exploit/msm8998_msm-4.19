@@ -248,6 +248,7 @@ ATTRIBUTE_GROUPS(smb2);
 
 #define MICRO_1P5A		1500000
 #define MICRO_P1A		100000
+#define DASH_ICL_MIN_UA		3000000
 #define OTG_DEFAULT_DEGLITCH_TIME_MS	50
 #define MIN_WD_BARK_TIME		16
 #define DEFAULT_WD_BARK_TIME		64
@@ -409,6 +410,7 @@ static enum power_supply_property smb2_usb_props[] = {
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_PD_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_TYPE,
 	POWER_SUPPLY_PROP_TYPEC_MODE,
 	POWER_SUPPLY_PROP_TYPEC_POWER_ROLE,
@@ -474,6 +476,11 @@ static int smb2_usb_get_prop(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		rc = smblib_get_prop_input_current_settled(chg, val);
+		break;
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		val->intval = get_effective_result(chg->usb_icl_votable);
+		if (val->intval < 0)
+			val->intval = 0;
 		break;
 	case POWER_SUPPLY_PROP_TYPE:
 		val->intval = POWER_SUPPLY_TYPE_USB_PD;
@@ -569,6 +576,56 @@ static int smb2_usb_get_prop(struct power_supply *psy,
 	return 0;
 }
 
+static int smb2_usb_set_icl_limit(struct smb_charger *chg, int icl_ua)
+{
+	bool dash_active;
+	int rc;
+
+	if (icl_ua < 0) {
+		dash_active = is_client_vote_enabled(chg->usb_icl_votable,
+						     DASH_VOTER);
+		/*
+		 * Keep a legacy DCP vote enabled while dropping the DASH
+		 * vote: with no enabled voter vote_min() returns -EINVAL and
+		 * the ICL callback treats it as <= 25 mA (USBIN suspend).
+		 */
+		if (chg->real_charger_type == POWER_SUPPLY_TYPE_USB_DCP)
+			vote(chg->usb_icl_votable, LEGACY_UNKNOWN_VOTER,
+			     true, MICRO_1P5A);
+		rc = vote(chg->usb_icl_votable, DASH_VOTER, false, 0);
+		/*
+		 * AICL may have collapsed to 25 mA during the DASH session.
+		 * Restart it in hardware as soon as the DASH vote is gone so
+		 * normal charging resumes instead of trickling/discharging
+		 * until the next periodic AICL rerun.
+		 */
+		if (!rc && dash_active)
+			smblib_restart_aicl(chg);
+		return rc;
+	}
+
+	if (icl_ua > chg->param.usb_icl.max_u)
+		return -EINVAL;
+
+	if (icl_ua >= DASH_ICL_MIN_UA) {
+		rc = smblib_config_aicl_collapse(chg);
+		if (rc)
+			return rc;
+
+		/*
+		 * usb_icl_votable is VOTE_MIN: drop the default 1.5 A DCP
+		 * vote so the requested DASH limit is the effective one.
+		 */
+		rc = vote(chg->usb_icl_votable, DASH_VOTER, true, icl_ua);
+		if (rc)
+			return rc;
+		vote(chg->usb_icl_votable, LEGACY_UNKNOWN_VOTER, false, 0);
+		return 0;
+	}
+
+	return vote(chg->usb_icl_votable, DASH_VOTER, true, icl_ua);
+}
+
 static int smb2_usb_set_prop(struct power_supply *psy,
 		enum power_supply_property psp,
 		const union power_supply_propval *val)
@@ -578,6 +635,13 @@ static int smb2_usb_set_prop(struct power_supply *psy,
 	int rc = 0;
 
 	mutex_lock(&chg->lock);
+
+	/* DASH votes ICL even while Type-C state is transiently invalid. */
+	if (psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT) {
+		rc = smb2_usb_set_icl_limit(chg, val->intval);
+		goto unlock;
+	}
+
 	if (!chg->typec_present) {
 		switch (psp) {
 		case POWER_SUPPLY_PROP_MOISTURE_DETECTED:
@@ -646,6 +710,7 @@ static int smb2_usb_prop_is_writeable(struct power_supply *psy,
 {
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CTM_CURRENT_MAX:
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 		return 1;
 	default:
 		break;
@@ -1733,6 +1798,13 @@ static int smb2_init_hw(struct smb2 *chip)
 		return rc;
 	}
 
+	rc = smblib_config_aicl_collapse(chg);
+	if (rc < 0) {
+		dev_err(chg->dev, "Couldn't configure AICL collapse rc=%d\n",
+			rc);
+		return rc;
+	}
+
 	/* Configure charge enable for software control; active high */
 	rc = smblib_masked_write(chg, CHGR_CFG2_REG,
 				 CHG_EN_POLARITY_BIT |
@@ -1778,6 +1850,17 @@ static int smb2_init_hw(struct smb2 *chip)
 		(chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB), 0);
 	vote(chg->hvdcp_enable_votable, MICRO_USB_VOTER,
 		(chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB), 0);
+
+	/*
+	 * Disable the PMIC HVDCP engine so it cannot conflict with the DASH
+	 * protocol on D+/D- (matches the 4.4 vendor charger setup).
+	 */
+	rc = smblib_masked_write(chg, USBIN_OPTIONS_1_CFG_REG,
+				 HVDCP_EN_BIT, 0);
+	if (rc < 0) {
+		dev_err(chg->dev, "Couldn't disable HVDCP rc=%d\n", rc);
+		return rc;
+	}
 
 	/* configure VCONN for software control */
 	rc = smblib_masked_write(chg, TYPE_C_INTRPT_ENB_SOFTWARE_CTRL_REG,
@@ -2170,7 +2253,7 @@ static struct smb_irq_info smb2_irqs[] = {
 /* USB INPUT IRQs */
 	[USBIN_COLLAPSE_IRQ] = {
 		.name		= "usbin-collapse",
-		.handler	= smblib_handle_debug,
+		.handler	= smblib_handle_usbin_collapse,
 	},
 	[USBIN_LT_3P6V_IRQ] = {
 		.name		= "usbin-lt-3p6v",
