@@ -23,6 +23,7 @@
 	aliases {
 		i2c5 = &blsp1_i2c5;
 		i2c6 = &blsp1_i2c6;
+		i2c7 = &blsp2_i2c7;
 		i2c9 = &blsp2_i2c9;
 		spi1 = &spi_1;
 		ufshc1 = &ufs1;
@@ -681,6 +682,31 @@
 			status = "disabled";
 		};
 
+		blsp2_i2c7: i2c@c1b5000 {
+			compatible = "qcom,i2c-msm-v2";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0xc1b5000 0x600>;
+			reg-names = "qup_phys_addr";
+			interrupt-names = "qup_irq";
+			interrupts = <GIC_SPI 101 IRQ_TYPE_LEVEL_HIGH>;
+			qcom,master-id = <84>;
+			qcom,clk-freq-out = <400000>;
+			qcom,clk-freq-in = <19200000>;
+			qcom,disable-dma;
+			clock-names = "iface_clk", "core_clk";
+			clocks = <&clock_gcc GCC_BLSP2_AHB_CLK>,
+				 <&clock_gcc GCC_BLSP2_QUP1_I2C_APPS_CLK>;
+			qcom,i2c-dat = <&tlmm 55 0x00>;
+			qcom,i2c-clk = <&tlmm 56 0x00>;
+			pinctrl-names = "i2c_active", "i2c_sleep",
+					"i2c_bitbang";
+			pinctrl-0 = <&i2c_7_active>;
+			pinctrl-1 = <&i2c_7_sleep>;
+			pinctrl-2 = <&i2c_7_bitbang>;
+			status = "disabled";
+		};
+
 		blsp2_i2c9: i2c@c1b7000 {
 			compatible = "qcom,i2c-msm-v2";
 			#address-cells = <1>;
@@ -1133,6 +1159,62 @@
 				function = "gpio";
 				drive-strength = <2>;
 				bias-pull-up;
+			};
+
+			i2c_7_active: blsp2-i2c7-active-state {
+				pins = "gpio55", "gpio56";
+				function = "blsp_i2c7";
+				drive-strength = <2>;
+				bias-disable;
+			};
+
+			i2c_7_sleep: blsp2-i2c7-sleep-state {
+				pins = "gpio55", "gpio56";
+				function = "blsp_i2c7";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+
+			i2c_7_bitbang: blsp2-i2c7-bitbang-state {
+				pins = "gpio55", "gpio56";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+
+			usb_sw_active: oneplus-fastchg-usb-sw-active-state {
+				pins = "gpio90", "gpio91";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+
+			fastchg_active: oneplus-fastchg-mcu-en-active-state {
+				pins = "gpio96";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+
+			ap_clk_active: oneplus-fastchg-ap-clk-active-state {
+				pins = "gpio79";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+
+			ap_data_active: oneplus-fastchg-ap-data-active-state {
+				pins = "gpio80";
+				function = "gpio";
+				drive-strength = <16>;
+				bias-pull-up;
+			};
+
+			ap_data_suspend: oneplus-fastchg-ap-data-suspend-state {
+				pins = "gpio80";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-disable;
 			};
 
 			spi_1_active: blsp1-spi1-active-state {
