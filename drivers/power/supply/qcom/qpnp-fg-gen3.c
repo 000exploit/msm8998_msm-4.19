@@ -237,6 +237,7 @@ struct fg_gen3_chip {
 	bool			esr_fcc_ctrl_en;
 	bool			esr_flt_cold_temp_en;
 	bool			slope_limit_en;
+	struct power_supply	*ext_fg_psy;
 };
 
 static struct fg_sram_param pmi8998_v1_sram_params[] = {
@@ -3637,6 +3638,50 @@ end_work:
 
 /* PSY CALLBACKS STAY HERE */
 
+static struct power_supply *fg_get_ext_fg_psy(struct fg_gen3_chip *chip)
+{
+	struct fg_dev *fg = &chip->fg;
+	struct power_supply *psy;
+
+	if (chip->ext_fg_psy)
+		return chip->ext_fg_psy;
+
+	if (!of_find_property(fg->dev->of_node, "qcom,ext-fg", NULL))
+		return NULL;
+
+	psy = power_supply_get_by_phandle(fg->dev->of_node, "qcom,ext-fg");
+	if (IS_ERR_OR_NULL(psy))
+		return NULL;
+
+	chip->ext_fg_psy = psy;
+	return psy;
+}
+
+/*
+ * Read a property from the external fuel gauge referenced by qcom,ext-fg.
+ * Returns -ENOENT when no external gauge is configured/present so callers
+ * can fall back to the PMIC FG; other errors are propagated (an external
+ * gauge that exists but fails to answer must not be silently replaced by
+ * the PMIC's fake 25 C temperature).
+ */
+static int fg_get_ext_fg_prop(struct fg_gen3_chip *chip,
+			      enum power_supply_property psp, int *val)
+{
+	struct power_supply *psy = fg_get_ext_fg_psy(chip);
+	union power_supply_propval pval;
+	int rc;
+
+	if (!psy)
+		return -ENOENT;
+
+	rc = power_supply_get_property(psy, psp, &pval);
+	if (rc)
+		return rc;
+
+	*val = pval.intval;
+	return 0;
+}
+
 static int fg_psy_get_property(struct power_supply *psy,
 				       enum power_supply_property psp,
 				       union power_supply_propval *pval)
@@ -3647,6 +3692,9 @@ static int fg_psy_get_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CAPACITY:
+		rc = fg_get_ext_fg_prop(chip, psp, &pval->intval);
+		if (rc != -ENOENT)
+			break;
 		rc = fg_get_prop_capacity(fg, &pval->intval);
 		break;
 	case POWER_SUPPLY_PROP_REAL_CAPACITY:
@@ -3656,15 +3704,30 @@ static int fg_psy_get_property(struct power_supply *psy,
 		rc = fg_get_msoc_raw(fg, &pval->intval);
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+		rc = fg_get_ext_fg_prop(chip, psp, &pval->intval);
+		if (rc != -ENOENT)
+			break;
 		if (fg->battery_missing)
 			pval->intval = 3700000;
 		else
 			rc = fg_get_battery_voltage(fg, &pval->intval);
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		rc = fg_get_ext_fg_prop(chip, psp, &pval->intval);
+		if (rc != -ENOENT) {
+			/* bq27xxx reports positive while charging; bms uses
+			 * the opposite sign (smb-lib negates it for battery).
+			 */
+			if (!rc)
+				pval->intval = -pval->intval;
+			break;
+		}
 		rc = fg_get_battery_current(fg, &pval->intval);
 		break;
 	case POWER_SUPPLY_PROP_TEMP:
+		rc = fg_get_ext_fg_prop(chip, psp, &pval->intval);
+		if (rc != -ENOENT)
+			break;
 		rc = fg_get_battery_temp(fg, &pval->intval);
 		break;
 	case POWER_SUPPLY_PROP_COLD_TEMP:
@@ -5664,6 +5727,10 @@ static int fg_gen3_remove(struct platform_device *pdev)
 {
 	struct fg_gen3_chip *chip = dev_get_drvdata(&pdev->dev);
 
+	if (chip->ext_fg_psy) {
+		power_supply_put(chip->ext_fg_psy);
+		chip->ext_fg_psy = NULL;
+	}
 	fg_cleanup(chip);
 	return 0;
 }
