@@ -20,109 +20,6 @@
 / {
 	qcom,msm-id = <292 0x20001>;
 
-	bluetooth: bt_wcn3990 {
-		compatible = "qca,wcn3990";
-		qca,bt-vdd-io-supply = <&vreg_s3a_1p35>;
-		qca,bt-vdd-xtal-supply = <&vreg_s5a_2p04>;
-		qca,bt-vdd-core-supply = <&vreg_l7a_1p8>;
-		qca,bt-vdd-pa-supply = <&vreg_l17a_1p3>;
-		qca,bt-vdd-ldo-supply = <&vreg_l25a_3p3>;
-		qca,bt-chip-pwd-supply = <&pmi8998_bob_pin1>;
-		clocks = <&clock_rpmcc RPM_SMD_RF_CLK2_PIN>;
-		clock-names = "rf_clk2";
-
-		qca,bt-vdd-io-voltage-level = <1352000 1352000>;
-		qca,bt-vdd-xtal-voltage-level = <2040000 2040000>;
-		qca,bt-vdd-core-voltage-level = <1800000 1800000>;
-		qca,bt-vdd-pa-voltage-level = <1304000 1304000>;
-		qca,bt-vdd-ldo-voltage-level = <3312000 3312000>;
-		qca,bt-chip-pwd-voltage-level = <3600000 3600000>;
-
-		qca,bt-vdd-io-current-level = <1>;
-		qca,bt-vdd-xtal-current-level = <1>;
-		qca,bt-vdd-core-current-level = <1>;
-		qca,bt-vdd-pa-current-level = <1>;
-		qca,bt-vdd-ldo-current-level = <1>;
-	};
-
-	gpio-keys {
-		compatible = "gpio-keys";
-		label = "Volume buttons";
-		autorepeat;
-
-		pinctrl-names = "default";
-		pinctrl-0 = <&vol_keys_default>;
-
-		button-vol-down {
-			label = "Volume down";
-			gpios = <&pm8998_gpios 5 GPIO_ACTIVE_LOW>;
-			linux,code = <KEY_VOLUMEDOWN>;
-			debounce-interval = <15>;
-			wakeup-source;
-		};
-
-		button-vol-up {
-			label = "Volume up";
-			gpios = <&pm8998_gpios 6 GPIO_ACTIVE_LOW>;
-			linux,code = <KEY_VOLUMEUP>;
-			debounce-interval = <15>;
-			wakeup-source;
-		};
-	};
-
-	gpio-hall-sensor {
-		compatible = "gpio-keys";
-		label = "Hall effect sensor";
-
-		pinctrl-names = "default";
-		pinctrl-0 = <&hall_sensor_default>;
-
-		event-hall-sensor {
-			label = "Hall Effect Sensor";
-			gpios = <&tlmm 124 GPIO_ACTIVE_LOW>;
-			linux,input-type = <EV_SW>;
-			linux,code = <SW_LID>;
-			linux,can-disable;
-			wakeup-source;
-		};
-	};
-
-	tri-state-key {
-		compatible = "oneplus,tri-state-key";
-		pinctrl-names = "pmx_tri_state_key_active",
-				"pmx_tri_state_key_suspend";
-		pinctrl-0 = <&tri_state_key_active>;
-		pinctrl-1 = <&tri_state_key_suspend>;
-		tristate,gpio_key1 = <&tlmm 40 0>;
-		tristate,gpio_key2 = <&tlmm 42 0>;
-		tristate,gpio_key3 = <&tlmm 26 0>;
-	};
-
-	fingerprint_detect: fingerprint-detect {
-		compatible = "oneplus,fpdetect";
-		fp-gpio-enable = <&tlmm 25 0>;
-		fp-gpio-id0 = <&tlmm 39 0>;
-		fp-gpio-id1 = <&tlmm 41 0>;
-		fp-gpio-id2 = <&tlmm 63 0>;
-		pinctrl-names = "fp_enable", "fp_id_init";
-		pinctrl-0 = <&fp_enable>;
-		pinctrl-1 = <&fp_id0_init &fp_id1_init &fp_id2_init>;
-	};
-
-	goodix_fp: goodix-fp {
-		compatible = "goodix,fingerprint";
-		interrupt-parent = <&tlmm>;
-		fp-gpio-irq = <&tlmm 121 0>;
-		fp-gpio-reset = <&tlmm 75 0>;
-		status = "okay";
-	};
-
-	fpc_fpc1020: fpc-fpc1020 {
-		compatible = "fpc,fpc1020";
-		interrupt-parent = <&tlmm>;
-		fpc,irq-gpio = <&tlmm 121 0>;
-	};
-
 	chosen {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -151,24 +48,117 @@
 		regulator-always-on;
 		regulator-boot-on;
 	};
+};
+
+&vendor {
+	bluetooth: bt_wcn3990 {
+		compatible = "qca,wcn3990";
+		qca,bt-vdd-io-supply = <&vreg_s3a_1p35>;
+		qca,bt-vdd-xtal-supply = <&vreg_s5a_2p04>;
+		qca,bt-vdd-core-supply = <&vreg_l7a_1p8>;
+		qca,bt-vdd-pa-supply = <&vreg_l17a_1p3>;
+		qca,bt-vdd-ldo-supply = <&vreg_l25a_3p3>;
+		qca,bt-chip-pwd-supply = <&pmi8998_bob_pin1>;
+		clocks = <&clock_rpmcc RPM_SMD_RF_CLK2_PIN>;
+		clock-names = "rf_clk2";
+
+		qca,bt-vdd-io-voltage-level = <1352000 1352000>;
+		qca,bt-vdd-xtal-voltage-level = <2040000 2040000>;
+		qca,bt-vdd-core-voltage-level = <1800000 1800000>;
+		qca,bt-vdd-pa-voltage-level = <1304000 1304000>;
+		qca,bt-vdd-ldo-voltage-level = <3312000 3312000>;
+		qca,bt-chip-pwd-voltage-level = <3600000 3600000>;
+
+		qca,bt-vdd-io-current-level = <1>;
+		qca,bt-vdd-xtal-current-level = <1>;
+		qca,bt-vdd-core-current-level = <1>;
+		qca,bt-vdd-pa-current-level = <1>;
+		qca,bt-vdd-ldo-current-level = <1>;
+	};
 
 	mtp_batterydata: qcom,battery-data {
 		qcom,batt-id-range-pct = <15>;
 		#include "OP-batterydata-3300mah.dtsi"
 	};
+};
 
-	gpio-leds {
-		compatible = "gpio-leds";
+&soc {
+	gpio_keys {
+		compatible = "gpio-keys";
+		label = "Volume buttons";
+		autorepeat;
 
 		pinctrl-names = "default";
-		pinctrl-0 = <&button_backlight_default>;
+		pinctrl-0 = <&vol_keys_default>;
 
-		keypad-backlight {
-			label = "button-backlight";
-			gpios = <&pmi8998_gpios 5 GPIO_ACTIVE_LOW>;
-			linux,default-trigger = "none";
-			default-state = "off";
+		button-vol-down {
+			label = "Volume down";
+			gpios = <&pm8998_gpios 5 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <15>;
+			wakeup-source;
 		};
+
+		button-vol-up {
+			label = "Volume up";
+			gpios = <&pm8998_gpios 6 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	gpio_hall_sensor {
+		compatible = "gpio-keys";
+		label = "Hall effect sensor";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&hall_sensor_default>;
+
+		event-hall-sensor {
+			label = "Hall Effect Sensor";
+			gpios = <&tlmm 124 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			linux,can-disable;
+			wakeup-source;
+		};
+	};
+
+	tri_state_key {
+		compatible = "oneplus,tri-state-key";
+		pinctrl-names = "pmx_tri_state_key_active",
+				"pmx_tri_state_key_suspend";
+		pinctrl-0 = <&tri_state_key_active>;
+		pinctrl-1 = <&tri_state_key_suspend>;
+		tristate,gpio_key1 = <&tlmm 40 0>;
+		tristate,gpio_key2 = <&tlmm 42 0>;
+		tristate,gpio_key3 = <&tlmm 26 0>;
+	};
+
+	fingerprint_detect: fingerprint_detect {
+		compatible = "oneplus,fpdetect";
+		fp-gpio-enable = <&tlmm 25 0>;
+		fp-gpio-id0 = <&tlmm 39 0>;
+		fp-gpio-id1 = <&tlmm 41 0>;
+		fp-gpio-id2 = <&tlmm 63 0>;
+		pinctrl-names = "fp_enable", "fp_id_init";
+		pinctrl-0 = <&fp_enable>;
+		pinctrl-1 = <&fp_id0_init &fp_id1_init &fp_id2_init>;
+	};
+
+	goodix_fp: goodix_fp {
+		compatible = "goodix,fingerprint";
+		interrupt-parent = <&tlmm>;
+		fp-gpio-irq = <&tlmm 121 0>;
+		fp-gpio-reset = <&tlmm 75 0>;
+		status = "okay";
+	};
+
+	fpc_fpc1020: fpc_fpc1020 {
+		compatible = "fpc,fpc1020";
+		interrupt-parent = <&tlmm>;
+		fpc,irq-gpio = <&tlmm 121 0>;
 	};
 };
 
@@ -1199,6 +1189,20 @@
 				interrupt-names = "ima-rdy",
 						  "mem-xcp",
 						  "dma-grant";
+			};
+		};
+
+		gpio-leds {
+			compatible = "gpio-leds";
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&button_backlight_default>;
+
+			keypad-backlight {
+				label = "button-backlight";
+				gpios = <&pmi8998_gpios 5 GPIO_ACTIVE_LOW>;
+				linux,default-trigger = "none";
+				default-state = "off";
 			};
 		};
 	};
@@ -2262,6 +2266,10 @@
 &dai_mi2s3 {
 	qcom,msm-mi2s-rx-lines = <2>;
 	qcom,msm-mi2s-tx-lines = <1>;
+};
+
+&mdss_mdp {
+	qcom,legacy-backlight-led;
 };
 
 #include "msm8998-cpufreq.dtsi"
