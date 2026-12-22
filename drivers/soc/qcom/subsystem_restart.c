@@ -7,6 +7,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/module.h>
 #include <linux/fs.h>
@@ -398,6 +399,29 @@ struct bus_type subsys_bus_type = {
 EXPORT_SYMBOL(subsys_bus_type);
 
 static DEFINE_IDA(subsys_ida);
+
+#ifdef CONFIG_MSM_SUBSYSTEM_RESTART_LEGACY_IDS
+static int subsys_legacy_id(const char *name)
+{
+	if (!strcmp(name, "ipa_fws"))
+		return 0;
+	if (!strcmp(name, "venus"))
+		return 1;
+	if (!strcmp(name, "spss"))
+		return 2;
+	if (!strcmp(name, "a540_zap"))
+		return 3;
+	if (!strcmp(name, "adsp"))
+		return 4;
+	if (!strcmp(name, "slpi"))
+		return 5;
+	if (!strcmp(name, "modem"))
+		return 6;
+	if (!strcmp(name, "wil6210") || !strcmp(name, "WIGIG"))
+		return 7;
+	return -1;
+}
+#endif
 
 static int enable_ramdumps;
 module_param(enable_ramdumps, int, 0644);
@@ -1843,7 +1867,20 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 	spin_lock_init(&subsys->track.s_lock);
 	init_subsys_timer(desc);
 
+#ifdef CONFIG_MSM_SUBSYSTEM_RESTART_LEGACY_IDS
+	{
+		int legacy_id = subsys_legacy_id(desc->name);
+
+		if (legacy_id >= 0)
+			subsys->id = ida_simple_get(&subsys_ida, legacy_id,
+						    legacy_id + 1, GFP_KERNEL);
+		if (legacy_id < 0 || subsys->id == -ENOSPC)
+			subsys->id = ida_simple_get(&subsys_ida, 0, 0,
+						    GFP_KERNEL);
+	}
+#else
 	subsys->id = ida_simple_get(&subsys_ida, 0, 0, GFP_KERNEL);
+#endif
 	if (subsys->id < 0) {
 		wakeup_source_unregister(subsys->ssr_wlock);
 		ret = subsys->id;

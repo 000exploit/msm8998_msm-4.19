@@ -175,6 +175,9 @@ int wakeup_source_sysfs_add(struct device *parent, struct wakeup_source *ws)
 {
 	struct device *dev;
 
+	if (IS_ENABLED(CONFIG_PM_WAKEUP_SYSFS_VIRTUAL_PARENT))
+		parent = NULL;
+
 	dev = wakeup_source_device_create(parent, ws);
 	if (IS_ERR(dev))
 		return PTR_ERR(dev);

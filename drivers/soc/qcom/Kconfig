@@ -445,6 +445,17 @@ config MSM_SUBSYSTEM_RESTART
 	  It also notifies userspace of transitions between these states via
 	  sysfs.
 
+config MSM_SUBSYSTEM_RESTART_LEGACY_IDS
+	bool "Use 4.4 MSM subsystem restart sysfs IDs"
+	depends on MSM_SUBSYSTEM_RESTART
+	help
+	  On 4.4 downstream kernels msm_subsys devices were numbered in a
+	  fixed order (ipa_fws=0, venus=1, spss=2, a540_zap=3, adsp=4,
+	  slpi=5, modem=6, wil6210=7).  Vendor userspace and SELinux
+	  genfscon rules rely on those subsysN names.  4.19 assigns IDs in
+	  probe order, which shifts the paths.  Enable this option to keep
+	  the 4.4 numbering for the known subsystem names.
+
 config MSM_PIL
 	bool "Peripheral image loading"
 	select FW_LOADER

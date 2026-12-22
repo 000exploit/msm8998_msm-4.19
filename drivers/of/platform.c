@@ -10,6 +10,8 @@
 #define pr_fmt(fmt)	"OF: " fmt
 
 #include <linux/errno.h>
+#include <linux/init.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/amba/bus.h>
 #include <linux/device.h>
@@ -22,6 +24,30 @@
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
+
+static bool of_platform_legacy_parent __read_mostly =
+	IS_ENABLED(CONFIG_OF_PLATFORM_LEGACY_PARENT);
+
+static int __init of_platform_legacy_parent_setup(char *str)
+{
+	bool legacy;
+	int ret;
+
+	ret = kstrtobool(str, &legacy);
+	if (ret)
+		return ret;
+
+	of_platform_legacy_parent = legacy;
+	return 0;
+}
+early_param("of_platform.legacy_parent", of_platform_legacy_parent_setup);
+
+static inline struct device *of_platform_device_parent(struct device *parent)
+{
+	if (of_platform_legacy_parent)
+		return parent;
+	return parent ?: &platform_bus;
+}
 
 const struct of_device_id of_default_bus_match_table[] = {
 	{ .compatible = "simple-bus", },
@@ -149,7 +175,7 @@ struct platform_device *of_device_alloc(struct device_node *np,
 
 	dev->dev.of_node = of_node_get(np);
 	dev->dev.fwnode = &np->fwnode;
-	dev->dev.parent = parent ? : &platform_bus;
+	dev->dev.parent = of_platform_device_parent(parent);
 
 	if (bus_id)
 		dev_set_name(&dev->dev, "%s", bus_id);
@@ -250,7 +276,7 @@ static struct amba_device *of_amba_device_create(struct device_node *node,
 	/* setup generic device info */
 	dev->dev.of_node = of_node_get(node);
 	dev->dev.fwnode = &node->fwnode;
-	dev->dev.parent = parent ? : &platform_bus;
+	dev->dev.parent = of_platform_device_parent(parent);
 	dev->dev.platform_data = platform_data;
 	if (bus_id)
 		dev_set_name(&dev->dev, "%s", bus_id);

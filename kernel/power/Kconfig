@@ -107,6 +107,16 @@ config PM_SLEEP
 	select PM
 	select SRCU
 
+config PM_WAKEUP_SYSFS_VIRTUAL_PARENT
+	bool "Place wakeup source sysfs devices under /devices/virtual/wakeup"
+	depends on PM_SLEEP
+	help
+	  Upstream 4.19 parents wakeup source sysfs devices to the device that
+	  registered the wakeup source, so their paths depend on that device.
+	  Older Android released kernels kept them under the virtual wakeup
+	  class path (/devices/virtual/wakeup/wakeupN), which vendor SELinux
+	  policies expect.  Enable this to use the virtual wakeup parent.
+
 config PM_SLEEP_SMP
 	def_bool y
 	depends on SMP

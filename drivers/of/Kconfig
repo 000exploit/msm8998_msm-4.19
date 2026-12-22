@@ -12,6 +12,16 @@ menuconfig OF
 
 if OF
 
+config OF_PLATFORM_LEGACY_PARENT
+	bool "Keep top-level OF platform devices out of /sys/devices/platform"
+	help
+	  Older downstream kernels did not parent top-level OF platform devices
+	  (such as "soc") to platform_bus, so they appeared directly below
+	  /sys/devices/<name> instead of /sys/devices/platform/<name>.  Some
+	  Android vendor userspace and SELinux genfscon rules expect that 4.4
+	  sysfs layout.  This option is off by default and can be overridden
+	  with of_platform.legacy_parent=0/1 on the kernel command line.
+
 config OF_UNITTEST
 	bool "Device Tree runtime unit tests"
 	depends on !SPARC
