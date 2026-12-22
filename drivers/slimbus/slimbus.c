@@ -1789,6 +1789,9 @@ static u32 slim_calc_prrate(struct slim_controller *ctrl, struct slim_ch *prop)
 			ratefam = SLIM_RATE_11025HZ;
 		}
 	}
+	/* A zero rate has no valid coefficient; avoid shifting zero forever. */
+	if (!rate)
+		return 0;
 	/* covert rate to coeff-exp */
 	while (!done) {
 		while ((rate & 0x1) != 0x1) {
@@ -1861,6 +1864,10 @@ static int slim_nextdefine_ch(struct slim_device *sb, u8 chan)
 			exact = false;
 		}
 	}
+
+	/* A zero coefficient would loop forever in the shift below. */
+	if (!coeff)
+		return -EINVAL;
 
 	/* convert coeff to coeff-exponent */
 	exp = 0;
