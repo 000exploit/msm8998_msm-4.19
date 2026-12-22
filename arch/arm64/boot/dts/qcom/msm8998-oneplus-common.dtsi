@@ -2232,6 +2232,7 @@
 		reg = <0x26>;
 		dash,icl-ua = <3000000>;
 		dash,device-type = <1>;
+		dash,compat-dashd;
 		mcu-en-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
 		usb-sw-1-gpios = <&tlmm 90 GPIO_ACTIVE_HIGH>;
 		usb-sw-2-gpios = <&tlmm 91 GPIO_ACTIVE_HIGH>;
