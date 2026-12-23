@@ -57,6 +57,7 @@
 #define DASHMCU_DEFAULT_SOC_MAX		85
 #define DASHMCU_DEFAULT_TEMP_MIN	165
 #define DASHMCU_DEFAULT_TEMP_MAX	430
+#define DASHMCU_HARD_TEMP_MAX		450
 /* Safe USB DCP default; boards with a higher-rated DASH path override in DT. */
 #define DASHMCU_DEFAULT_ICL_UA		1500000
 #define DASHMCU_MAX_ICL_UA		4800000
@@ -1106,14 +1107,22 @@ static void dashmcu_check_work(struct work_struct *work)
 		capacity = val.intval;
 
 	if (d->session_active) {
+		/*
+		 * Match the stock daemon: temp_min/temp_max gate session
+		 * start and the 0x52 handshake, but do not cut an active
+		 * session at 43 C while the charger MCU/thermal loop is
+		 * still running normally.  Only bail out on a missing
+		 * sensor or at the 45 C hard limit (JEITA warm region starts
+		 * at 45.1 C).
+		 */
 		if (temp == -EINVAL ||
-		    temp < d->temp_min || temp > d->temp_max) {
+		    temp < d->temp_min || temp >= DASHMCU_HARD_TEMP_MAX) {
 			if (temp == -EINVAL)
 				dev_err(d->dev,
 					"battery temperature unavailable, stopping DASH\n");
 			else
 				dev_err(d->dev,
-					"battery temperature %d out of DASH range, stopping\n",
+					"battery temperature %d out of hard DASH range, stopping\n",
 					temp);
 			d->stopped = true;
 			d->normal_to_warm = true;
