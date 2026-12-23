@@ -60,6 +60,7 @@
 /* Safe USB DCP default; boards with a higher-rated DASH path override in DT. */
 #define DASHMCU_DEFAULT_ICL_UA		1500000
 #define DASHMCU_MAX_ICL_UA		4800000
+#define DASHMCU_VOLTAGE_MAX_UV		5000000
 
 #define DASHMCU_WATCHDOG_MS		15000
 #define DASHMCU_RETRIGGER_MS		200
@@ -1173,6 +1174,8 @@ static enum power_supply_property dashmcu_properties[] = {
 	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+	POWER_SUPPLY_PROP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 };
 
 static int dashmcu_get_property(struct power_supply *psy,
@@ -1204,6 +1207,15 @@ static int dashmcu_get_property(struct power_supply *psy,
 		mutex_lock(&d->lock);
 		val->intval = d->dash_icl_ua;
 		mutex_unlock(&d->lock);
+		return 0;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		mutex_lock(&d->lock);
+		online = d->session_active && d->fast_chg_started;
+		val->intval = online ? d->dash_icl_ua : 0;
+		mutex_unlock(&d->lock);
+		return 0;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		val->intval = DASHMCU_VOLTAGE_MAX_UV;
 		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
 		mutex_lock(&d->lock);
