@@ -1087,6 +1087,10 @@ static void dashmcu_check_work(struct work_struct *work)
 			dashmcu_notify_changed(d);
 			dev_info(d->dev, "USB removed, DASH state cleared\n");
 		}
+		if (d->fw_status == DASHMCU_FW_STATUS_STORED &&
+		    !delayed_work_pending(&d->fw_update_work))
+			queue_delayed_work(d->wq, &d->fw_update_work,
+				msecs_to_jiffies(DASHMCU_FW_UPDATE_DELAY_MS));
 		goto out;
 	}
 
@@ -1568,6 +1572,12 @@ static void dashmcu_fw_update_work(struct work_struct *work)
 		goto out;
 	}
 	d->fw_format = fmt;
+
+	if (d->session_active || d->usb_switch_on) {
+		dev_info(d->dev,
+			 "DASH session active, deferring firmware update\n");
+		goto out;
+	}
 
 	d->fw_status = DASHMCU_FW_STATUS_UPDATING;
 	dashmcu_hold_wake_locked(d);
