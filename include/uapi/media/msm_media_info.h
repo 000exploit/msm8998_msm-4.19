@@ -21,6 +21,10 @@
 #define MSM_MEDIA_ROUNDUP(__sz, __r) (((__sz) + ((__r) - 1)) / (__r))
 #endif
 
+#ifndef MSM_MEDIA_MAX
+#define MSM_MEDIA_MAX(__a, __b) ((__a) > (__b) ? (__a) : (__b))
+#endif
+
 enum color_fmts {
 	/* Venus NV12:
 	 * YUV 4:2:0 image with a plane of 8 bit Y samples followed
@@ -1206,6 +1210,7 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 	unsigned int rgb_stride = 0, rgb_scanlines = 0;
 	unsigned int rgb_plane = 0, rgb_ubwc_plane = 0, rgb_meta_plane = 0;
 	unsigned int rgb_meta_stride = 0, rgb_meta_scanlines = 0;
+	const unsigned int extra_size = UBWC_EXTRA_SIZE;
 
 	if (!width || !height)
 		goto invalid_input;
@@ -1220,6 +1225,12 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 	switch (color_fmt) {
 	case COLOR_FMT_NV21:
 	case COLOR_FMT_NV12:
+		uv_alignment = 4096;
+		y_plane = y_stride * y_sclines;
+		uv_plane = uv_stride * uv_sclines + uv_alignment;
+		size = y_plane + uv_plane +
+			MSM_MEDIA_MAX(extra_size, 8 * y_stride);
+		break;
 	case COLOR_FMT_P010:
 	case COLOR_FMT_NV12_512:
 		uv_alignment = 4096;
@@ -1250,7 +1261,8 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 			uv_meta_plane = MSM_MEDIA_ALIGN(uv_meta_stride *
 				uv_meta_scanlines, 4096);
 			size = (y_ubwc_plane + uv_ubwc_plane + y_meta_plane +
-				uv_meta_plane)*2;
+				uv_meta_plane)*2 +
+				MSM_MEDIA_MAX(extra_size, 64 * y_stride);
 		} else {
 			y_sclines = VENUS_Y_SCANLINES(color_fmt, height);
 			y_ubwc_plane =
@@ -1267,9 +1279,9 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 			uv_meta_plane = MSM_MEDIA_ALIGN(uv_meta_stride *
 				uv_meta_scanlines, 4096);
 			size = (y_ubwc_plane + uv_ubwc_plane + y_meta_plane +
-				uv_meta_plane)+(64 * y_stride);
+				uv_meta_plane) +
+				MSM_MEDIA_MAX(extra_size, 64 * y_stride);
 		}
-		size += UBWC_EXTRA_SIZE;
 		break;
 	case COLOR_FMT_NV12_BPP10_UBWC:
 		y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
@@ -1284,7 +1296,8 @@ static inline unsigned int VENUS_BUFFER_SIZE(unsigned int color_fmt,
 					uv_meta_scanlines, 4096);
 
 		size = y_ubwc_plane + uv_ubwc_plane + y_meta_plane +
-			uv_meta_plane;
+			uv_meta_plane +
+			MSM_MEDIA_MAX(extra_size, 64 * y_stride);
 		break;
 	case COLOR_FMT_P010_UBWC:
 		y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
