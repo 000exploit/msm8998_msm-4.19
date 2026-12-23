@@ -47,6 +47,11 @@ multi-used-m := $(sort $(foreach m,$(obj-m), $(if $(strip $($(m:.o=-objs)) $($(m
 multi-used   := $(multi-used-y) $(multi-used-m)
 single-used-m := $(sort $(filter-out $(multi-used-m),$(obj-m)))
 
+# Cache which composite object each object belongs to, once per object.
+$(foreach m, $(multi-used), \
+	$(foreach o, $($(m:.o=-objs)) $($(m:.o=-y)) $($(m:.o=-m)), \
+		$(eval modname-multi_$o += $(m:.o=))))
+
 # $(subdir-obj-y) is the list of objects in $(obj-y) which uses dir/ to
 # tell kbuild to descend
 subdir-obj-y := $(filter %/built-in.a, $(obj-y))
@@ -90,8 +95,7 @@ subdir-ym	:= $(addprefix $(obj)/,$(subdir-ym))
 # Finds the multi-part object the current object will be linked into.
 # If the object belongs to two or more multi-part objects, all of them are
 # concatenated with a colon separator.
-modname-multi = $(subst $(space),:,$(sort $(foreach m,$(multi-used),\
-		$(if $(filter $*.o, $($(m:.o=-objs)) $($(m:.o=-y)) $($(m:.o=-m))),$(m:.o=)))))
+modname-multi = $(subst $(space),:,$(sort $(modname-multi_$*.o)))
 
 modname = $(if $(modname-multi),$(modname-multi),$(basetarget))
 
