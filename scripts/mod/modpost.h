@@ -123,6 +123,8 @@ struct module {
 	int is_dot_o;
 };
 
+struct sectioncheck;
+
 struct elf_info {
 	unsigned long size;
 	Elf_Ehdr     *hdr;
@@ -146,6 +148,16 @@ struct elf_info {
 	 * take shndx from symtab_shndx_start[N] instead */
 	Elf32_Word   *symtab_shndx_start;
 	Elf32_Word   *symtab_shndx_stop;
+
+	/*
+	 * Section mismatch caches, one per sectioncheck[] entry, indexed by
+	 * destination section and holding MISMATCH_UNCACHED, MISMATCH_NONE or
+	 * MISMATCH_FOUND. mismatch_check and mismatch_cache are the entry that
+	 * applies to the section being checked and its cache, NULL if none.
+	 */
+	unsigned char *mismatch_caches;
+	unsigned char *mismatch_cache;
+	const struct sectioncheck *mismatch_check;
 };
 
 static inline int is_shndx_special(unsigned int i)
